@@ -255,6 +255,31 @@ test('小窗自动消失是原生 Switch，切换不再整页刷新', () => {
   assert.equal(state.reloaded, undefined, '不应再整页 reload')
 })
 
+test('音量键熄屏读取原生开关，原生确认写入后才更新', () => {
+  const calls = []
+  const { renderSettings } = setup({
+    settings: { volumeKeyDarkScreen: false },
+    bridge: {
+      setVolumeKeyDarkScreen(value) {
+        calls.push(value)
+        return calls.length > 1
+      },
+    },
+  })
+  const toggle = (render) => find(find(render(), rowWith('音量键熄屏')), ui('switch'))
+  assert.equal(toggle(renderSettings).props['aria-checked'], false)
+  toggle(renderSettings).props.onClick()
+  assert.equal(toggle(renderSettings).props['aria-checked'], false)
+  toggle(renderSettings).props.onClick()
+  assert.equal(toggle(renderSettings).props['aria-checked'], true)
+  toggle(renderSettings).props.onClick()
+  assert.equal(toggle(renderSettings).props['aria-checked'], false)
+  assert.deepEqual(calls, [true, true, false])
+
+  const older = setup({ settings: {} })
+  assert.equal(find(older.renderSettings(), rowWith('音量键熄屏')), undefined)
+})
+
 test('切换通道要确认，取消不下载，确认后继续显示已安装通道', () => {
   const calls = []
   const { renderSettings } = setup({
