@@ -9,7 +9,10 @@ const manifest = JSON.parse(await readFile(new URL('../package.json', import.met
 
 function setup(options = {}) {
   const state = { registrations: [], elements: [], calls: [], requires: [] }
+  const hooks = []
+  let hook = 0
   const React = {
+    Fragment: 'fragment',
     createElement(type, props, ...children) {
       const flat = children.flat()
       const element = { type, props: props ?? {}, children: flat }
@@ -18,8 +21,9 @@ function setup(options = {}) {
       return element
     },
     useState(initial) {
-      const value = typeof initial === 'function' ? initial() : initial
-      return [value, () => {}]
+      const index = hook++
+      if (index === hooks.length) hooks.push(typeof initial === 'function' ? initial() : initial)
+      return [hooks[index], (next) => { hooks[index] = next }]
     },
     useEffect() {},
   }
@@ -28,6 +32,7 @@ function setup(options = {}) {
     Button: (props) => React.createElement('button', {
       type: 'button', 'data-ui': 'button', variant: props.variant, size: props.size, onClick: props.onClick,
     }, props.children),
+    Modal: (props) => props.open ? React.createElement('div', { 'data-ui': 'modal' }, props.title, props.footer) : null,
     Switch: (props) => React.createElement('button', {
       type: 'button', 'data-ui': 'switch', role: 'switch', 'aria-checked': props.checked,
       'aria-label': props.label, onClick: () => { props.onChange(!props.checked); },
@@ -77,7 +82,11 @@ function setup(options = {}) {
     },
   }
   module.apply(ctx)
-  return { module, state, window }
+  const renderSettings = () => {
+    hook = 0
+    return render(state.registrations[0].component())
+  }
+  return { module, state, window, renderSettings }
 }
 
 function walk(node, parent, visit) {
@@ -167,11 +176,14 @@ const permissionGroups = [
   ] },
 ]
 
-test('标题与分组存在（含版本通道）', () => {
+test('设置内容从连接分组开始，侧栏保留 Deck 设置名称', () => {
   const { state } = setup({ settings: { host: { alive: true }, permissionGroups } })
   const tree = render(state.registrations[0].component())
   const labels = texts(tree)
-  for (const label of ['Deck 设置', '连接', '通知与后台任务', '手机预览与操控', '按需权限', '能力', '诊断与关于', '版本通道']) {
+  assert.equal(tree.children[0].children[0].type, 'h3')
+  assert.equal(labels.includes('Deck 设置'), false)
+  assert.equal(labels.includes('本机权限、连接状态与 Deck 能力'), false)
+  for (const label of ['连接', '通知与后台任务', '手机预览与操控', '按需权限', '能力', '诊断与关于', '版本通道']) {
     assert.ok(labels.includes(label), `缺少 ${label}`)
   }
   assert.ok(labels.includes('运行中'), 'host.alive 应显示运行中')
@@ -243,43 +255,62 @@ test('小窗自动消失是原生 Switch，切换不再整页刷新', () => {
   assert.equal(state.reloaded, undefined, '不应再整页 reload')
 })
 
-test('运行时通道用原生 SegmentedControl 切换', () => {
+test('切换通道要确认，取消不下载，确认后继续显示已安装通道', () => {
   const calls = []
-  const { state } = setup({
-    settings: { updateChannel: 'latest', update: { phase: 'idle' } },
+  const { renderSettings } = setup({
+    settings: { runtimeChannel: 'latest', runtimeVersion: '0.2.3', updateChannel: 'alpha', update: { phase: 'idle' } },
     bridge: { setUpdateChannel: (tag) => calls.push(tag) },
   })
-  const tree = render(state.registrations[0].component())
-  const segmented = find(tree, ui('segmented'))
-  assert.ok(segmented, '找不到通道切换控件')
-  assert.equal(segmented.props['data-value'], 'latest')
-  const alpha = find(segmented, (element) => element.props['data-option'] === 'alpha')
-  alpha.props.onClick()
+  const choice = () => find(renderSettings(), (element) => element.props['data-option'] === 'alpha')
+  const dialog = () => find(renderSettings(), ui('modal'))
+  const action = (label) => find(dialog(), (element) => ui('button')(element) && texts(element).includes(label))
+  assert.equal(find(renderSettings(), ui('segmented')).props['data-value'], 'latest')
+
+  choice().props.onClick()
+  assert.ok(texts(dialog()).includes('切换到 alpha？'))
+  assert.deepEqual(calls, [])
+  action('取消').props.onClick()
+  assert.equal(dialog(), undefined)
+  assert.deepEqual(calls, [])
+
+  choice().props.onClick()
+  action('确认下载').props.onClick()
+  assert.equal(dialog(), undefined)
   assert.deepEqual(calls, ['alpha'])
+  assert.equal(find(renderSettings(), ui('segmented')).props['data-value'], 'latest')
+})
+
+test('旧版 Deck 根据已装版本识别通道，避免显示中断的目标通道', () => {
+  for (const [runtimeVersion, updateChannel, expected] of [
+    ['0.2.3-alpha.3', 'latest', 'alpha'],
+    ['0.2.3-rc.3', 'alpha', 'latest'],
+  ]) {
+    const { renderSettings } = setup({ settings: { runtimeVersion, updateChannel } })
+    assert.equal(find(renderSettings(), ui('segmented')).props['data-value'], expected)
+  }
 })
 
 test('下载中显示进度且控件禁用', () => {
   const { state } = setup({
-    settings: { updateChannel: 'alpha', update: { phase: 'downloading', received: 50, total: 100, version: '0.2.3-alpha.3' } },
+    settings: { runtimeChannel: 'latest', update: { phase: 'downloading', channel: 'alpha', received: 50, total: 100, version: '0.2.3-alpha.3' } },
   })
   const tree = render(state.registrations[0].component())
   const labels = texts(tree)
   assert.ok(labels.some(t => t.includes('正在下载') && t.includes('50%')), `缺少进度文案：${labels.filter(t => t.includes('下载'))}`)
   assert.equal(find(tree, ui('segmented')).props.disabled, true)
+  assert.equal(find(tree, ui('segmented')).props['data-value'], 'latest')
 })
 
-test('手机未连接时给「连接」按钮，已连接时只显示状态', () => {
-  const calls = []
-  const offline = setup({ settings: { phone: '未配对' }, bridge: { connectPhone: () => calls.push('connect') } })
-  const offlineTree = render(offline.state.registrations[0].component())
-  const button = find(offlineTree, (element) => ui('button')(element) && texts(element).includes('连接'))
-  assert.ok(button, '找不到连接按钮')
-  button.props.onClick()
-  assert.deepEqual(calls, ['connect'])
-
-  const online = setup({ settings: { phone: '运行中' } })
-  const onlineTree = render(online.state.registrations[0].component())
-  assert.equal(find(onlineTree, (element) => ui('button')(element) && texts(element).includes('连接')), undefined)
+test('点手机连接整行会打开手机助手权限引导，已连接时也能进入', () => {
+  for (const phone of ['未配对', '连接中', '运行中']) {
+    const calls = []
+    const { state } = setup({ settings: { phone }, bridge: { requestPermission: (key) => calls.push(key) } })
+    const row = find(render(state.registrations[0].component()), rowWith('手机连接'))
+    assert.equal(row.type, 'button')
+    assert.ok(texts(row).includes(phone))
+    row.props.onClick()
+    assert.deepEqual(calls, ['phoneHelper'])
+  }
 })
 
 const failed = results.filter(result => !result.ok)

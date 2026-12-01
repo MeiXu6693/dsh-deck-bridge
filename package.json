@@ -1,6 +1,6 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "DSH Deck APP settings section for DSH Web settings",
   "type": "module",
   "main": "lib/index.js",
@@ -19,12 +19,16 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-settings"
       ]
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
     }
   },
   "files": [
     "lib/index.js",
     "lib/client.js",
     "package.json",
+    "cordis.patch.yml",
     "LICENSE",
     "NOTICE"
   ],
