@@ -1,6 +1,6 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "DSH Deck APP settings section for DSH Web settings",
   "type": "module",
   "main": "lib/index.js",
@@ -11,7 +11,8 @@
     "./client": {
       "default": "./lib/client.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
   },
   "dsh": {
     "client": {
@@ -30,7 +31,8 @@
     "package.json",
     "cordis.patch.yml",
     "LICENSE",
-    "NOTICE"
+    "NOTICE",
+    "locale"
   ],
   "license": "Apache-2.0",
   "scripts": {
