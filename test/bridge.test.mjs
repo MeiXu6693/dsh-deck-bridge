@@ -11,6 +11,7 @@ function setup(options = {}) {
   const state = { registrations: [], elements: [], calls: [], requires: [] }
   const hooks = []
   let hook = 0
+  let mountedDocument = false
   const React = {
     Fragment: 'fragment',
     createElement(type, props, ...children) {
@@ -25,14 +26,19 @@ function setup(options = {}) {
       if (index === hooks.length) hooks.push(typeof initial === 'function' ? initial() : initial)
       return [hooks[index], (next) => { hooks[index] = next }]
     },
-    useEffect() {},
+    useEffect(effect) {
+      if (options.documentBridge && !mountedDocument) {
+        mountedDocument = true
+        effect()
+      }
+    },
   }
   // 原生组件库的替身：形状与真实 primitives 一致，只记录收到的 props。
   const primitives = {
     Button: (props) => React.createElement('button', {
       type: 'button', 'data-ui': 'button', variant: props.variant, size: props.size, onClick: props.onClick,
     }, props.children),
-    Modal: (props) => props.open ? React.createElement('div', { 'data-ui': 'modal' }, props.title, props.footer) : null,
+    Modal: (props) => props.open ? React.createElement('div', { 'data-ui': 'modal' }, props.title, props.children, props.footer) : null,
     Switch: (props) => React.createElement('button', {
       type: 'button', 'data-ui': 'switch', role: 'switch', 'aria-checked': props.checked,
       'aria-label': props.label, onClick: () => { props.onChange(!props.checked); },
@@ -54,7 +60,8 @@ function setup(options = {}) {
     console: { error() {} },
     location: { reload() { state.reloaded = true } },
     addEventListener() {},
-    setTimeout,
+    setTimeout, clearTimeout,
+    DeckSettingsDocumentBridge: options.documentBridge,
     removeEventListener() {},
   }
   if (options.settings !== undefined || options.bridge) {
@@ -83,9 +90,9 @@ function setup(options = {}) {
     ...options.context,
   }
   module.apply(ctx)
-  const renderSettings = () => {
+  const renderSettings = (index = 0) => {
     hook = 0
-    return render(state.registrations[0].component())
+    return render(state.registrations[index].component())
   }
   return { module, state, window, renderSettings }
 }
@@ -409,6 +416,41 @@ test('将多段压缩包原样交给二进制上传，上传或发送失败可�
     ['create'], ['upload'], ['upload'], ['prompt'], ['upload'], ['prompt'], ['finish', 'batch', true],
   ])
   assert.equal(body.children.length, 0)
+})
+
+test('配置文件通过 Bridge 弹窗读取，用原版本保存修改', async () => {
+  const requests = []
+  const listeners = new Set()
+  const documentBridge = {
+    addEventListener(_, listener) { listeners.add(listener) },
+    removeEventListener(_, listener) { listeners.delete(listener) },
+    postMessage(raw) {
+      const request = JSON.parse(raw)
+      requests.push(request)
+      const answer = request.action === 'read' ? { text: '- merge: {}', revision: 'first' } : {}
+      for (const listener of listeners) listener({ data: JSON.stringify({ id: request.id, ok: true, ...answer }) })
+    },
+  }
+  const { state, window, renderSettings } = setup({ documentBridge, document: { documentElement: { lang: 'zh-CN' } } })
+  assert.equal(state.registrations[1].spec.name, 'settings.action')
+  assert.equal(renderSettings(1), null)
+  assert.equal(window.DeckSettingsDocument.open(), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const field = find(renderSettings(1), element => element.type === 'textarea')
+  assert.equal(field.props.value, '- merge: {}')
+  field.props.onChange({ target: { value: '- merge: {enabled: true}' } })
+  const save = find(renderSettings(1), element => ui('button')(element) && texts(element).includes('保存'))
+  await save.props.onClick()
+  assert.deepEqual(requests, [
+    { id: 1, action: 'read' },
+    { id: 2, action: 'save', revision: 'first', text: '- merge: {enabled: true}' },
+  ])
+  assert.ok(texts(renderSettings(1)).includes('已保存。重启 DSH 后生效。'))
+  const exportFile = find(renderSettings(1), element => ui('button')(element) && texts(element).includes('导出'))
+  await exportFile.props.onClick()
+  assert.deepEqual(requests[2], { id: 3, action: 'export' })
+  assert.ok(texts(renderSettings(1)).includes('已导出配置文件'))
+  assert.equal(listeners.size, 0)
 })
 
 const completed = await Promise.all(results)
