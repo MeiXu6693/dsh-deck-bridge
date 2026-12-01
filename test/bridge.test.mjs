@@ -60,7 +60,7 @@ function setup(options = {}) {
     console: { error() {} },
     location: { reload() { state.reloaded = true } },
     addEventListener() {},
-    setTimeout, clearTimeout,
+    setTimeout: options.setTimeout ?? setTimeout, clearTimeout,
     DeckSettingsDocumentBridge: options.documentBridge,
     removeEventListener() {},
   }
@@ -71,7 +71,7 @@ function setup(options = {}) {
     }
   }
   const sandbox = {
-    window, document: options.document, Blob, atob,
+    window, document: options.document, File, CustomEvent, atob,
     require(name) {
       state.requires.push(name)
       if (name === 'react') return React
@@ -348,10 +348,24 @@ test('点手机连接整行会打开手机助手权限引导，已连接时也�
   }
 })
 
-test('将多段压缩包原样交给二进制上传，上传或发送失败可重试同一会话', async () => {
-  const file = Buffer.alloc(360_000).map((_, index) => index % 251)
-  const pending = { token: 'batch', files: [{ name: 'migration.tar.gz', bytes: file.length }] }
+test('分享文件通过目标输入框添加，目标不可用时保留批次并重试', async () => {
+  const fixtures = [
+    { name: 'notes.md', mime: 'text/markdown', buffer: Buffer.from('# Deck') },
+    { name: 'migration.tar.gz', mime: 'application/gzip', buffer: Buffer.alloc(360_000).map((_, index) => index % 251) },
+  ]
+  const pending = {
+    token: 'batch',
+    text: '原分享备注',
+    files: fixtures.map(({ name, mime, buffer }) => ({ name, mime, bytes: buffer.length })),
+  }
+  const sessions = Array.from({ length: 7 }, (_, index) => ({
+    sessionId: 'session-' + index, title: '会话 ' + index, updatedAt: index,
+  }))
+  sessions.push({ sessionId: 'child', title: '子会话', updatedAt: 100, origin: 'subagent' })
   const events = []
+  const drafts = []
+  let active
+  let canAttach = false
   function element(tag) {
     return {
       tag, children: [], style: {}, attributes: {}, listeners: {},
@@ -363,59 +377,80 @@ test('将多段压缩包原样交给二进制上传，上传或发送失败可�
   }
   const body = element('body')
   setup({
-    document: { body, createElement: element, querySelector: () => body.children[0] ?? null },
+    setTimeout(callback) { queueMicrotask(callback) },
+    document: {
+      body,
+      createElement: element,
+      querySelector: () => body.children[0] ?? null,
+      dispatchEvent(event) {
+        assert.equal(event.type, 'deck-composer-share')
+        const detail = event.detail
+        if (!canAttach || active !== detail.sessionId) return
+        drafts.push({ sessionId: detail.sessionId, files: detail.files, text: detail.text })
+        detail.result = null
+      },
+    },
     bridge: {
       pendingShare: () => JSON.stringify(pending),
       readShareFile: (token, index, offset, length) => {
         assert.equal(token, 'batch')
-        assert.equal(index, 0)
         assert.ok(length <= 256 * 1024)
-        return file.subarray(offset, offset + length).toString('base64')
+        return fixtures[index].buffer.subarray(offset, offset + length).toString('base64')
       },
       finishShare: (token, done) => events.push(['finish', token, done]),
     },
     context: {
-      fileUpload: { async upload(sessionId, blob, name) {
-        assert.equal(sessionId, 'new-session')
-        assert.ok(blob instanceof Blob)
-        assert.equal(name, 'migration.tar.gz')
-        assert.deepEqual(Buffer.from(await blob.arrayBuffer()), file)
-        events.push(['upload'])
-        if (events.filter(([event]) => event === 'upload').length === 1) {
-          return { ok: false, error: { message: '测试上传失败' } }
-        }
-        return { ok: true, value: { receiptId: 'receipt' } }
-      } },
-      remote: { session: {
-        create: async () => { events.push(['create']); return { ok: true, value: { sessionId: 'new-session' } } },
-        list: async () => ({ ok: true, value: [] }),
-        prompt: async ({ content }) => {
-          assert.equal(content[0].receiptId, 'receipt')
-          events.push(['prompt'])
-          return events.filter(([event]) => event === 'prompt').length === 1
-            ? { ok: false, error: { message: '测试发送失败' } }
-            : { ok: true, value: {} }
+      uiWorkspace: { openSession(sessionId) { events.push(['open', sessionId]); active = sessionId } },
+      workspaces: { list: { getSnapshot: () => ({ items: [
+        { workspaceId: 'older', sessionIds: ['session-1'] },
+        { workspaceId: 'current', sessionIds: ['session-6'] },
+      ] }) } },
+      sessions: {
+        list: { getSnapshot: () => ({ byId: Object.fromEntries(sessions.map(item => [item.sessionId, item])) }) },
+        async create(options) {
+          assert.equal(options.workspaceId, 'current')
+          events.push(['create'])
+          return 'new-session'
         },
+      },
+      remote: { session: {
+        list: async () => ({ ok: true, value: sessions }),
+        prompt: async () => assert.fail('分享不发送消息'),
       } },
     },
   })
   await new Promise(resolve => setTimeout(resolve, 0))
   const confirm = find(body, node => node.tag === 'button' && node.textContent === '导入')
   assert.ok(confirm)
+  assert.equal(find(body, node => node.tag === 'textarea'), undefined)
+  const targets = []
+  walk(body, null, node => { if (node.listeners.click && node.tag === 'div') targets.push(node) })
+  assert.deepEqual(targets.map(node => node.children[1].children[0].textContent),
+    ['新建会话', '会话 6', '会话 5', '会话 4', '会话 3', '会话 2'])
   await confirm.listeners.click()
-  assert.ok(find(body, node => node.textContent === '测试上传失败'))
+  assert.ok(find(body, node => node.textContent?.includes('目标会话暂时无法接收分享')))
   assert.equal(confirm.disabled, false)
-  assert.deepEqual(events, [['create'], ['upload']])
+  assert.deepEqual(events, [['create'], ['open', 'new-session']])
+
+  // A retry of New reuses the created session. The user can also switch targets.
   await confirm.listeners.click()
-  assert.ok(find(body, node => node.textContent === '测试发送失败'))
-  assert.equal(confirm.disabled, false)
-  assert.deepEqual(events, [['create'], ['upload'], ['upload'], ['prompt']])
+  assert.deepEqual(events, [['create'], ['open', 'new-session'], ['open', 'new-session']])
+  targets[1].listeners.click()
+  canAttach = true
   await confirm.listeners.click()
-  await new Promise(resolve => setTimeout(resolve, 150))
   assert.deepEqual(events, [
-    ['create'], ['upload'], ['upload'], ['prompt'], ['upload'], ['prompt'], ['finish', 'batch', true],
+    ['create'], ['open', 'new-session'], ['open', 'new-session'], ['open', 'session-6'], ['finish', 'batch', true],
   ])
   assert.equal(body.children.length, 0)
+  assert.equal(drafts.length, 1)
+  assert.equal(drafts[0].sessionId, 'session-6')
+  assert.equal(drafts[0].text, '')
+  for (const [index, file] of drafts[0].files.entries()) {
+    assert.ok(file instanceof File)
+    assert.equal(file.name, fixtures[index].name)
+    assert.equal(file.type, fixtures[index].mime)
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), fixtures[index].buffer)
+  }
 })
 
 test('配置文件通过 Bridge 弹窗读取，用原版本保存修改', async () => {
