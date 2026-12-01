@@ -53,18 +53,18 @@ function setup(options = {}) {
     __ModuleLoader__: { load(module) { state.factory = module.factory } },
     console: { error() {} },
     location: { reload() { state.reloaded = true } },
-    // 分享弹窗只在这里挂监听；单测覆盖设置页，不打开任何 DOM。
     addEventListener() {},
+    setTimeout,
     removeEventListener() {},
   }
-  if (options.settings !== undefined) {
+  if (options.settings !== undefined || options.bridge) {
     window.DeckShellBridge = {
       getAppSettings: () => JSON.stringify(options.settings),
       ...options.bridge,
     }
   }
   const sandbox = {
-    window, document: undefined,
+    window, document: options.document, Blob, atob,
     require(name) {
       state.requires.push(name)
       if (name === 'react') return React
@@ -80,6 +80,7 @@ function setup(options = {}) {
       inject(name, callback) { state.injected = name; callback() },
       register(spec, component) { state.registrations.push({ spec, component }) },
     },
+    ...options.context,
   }
   module.apply(ctx)
   const renderSettings = () => {
@@ -121,8 +122,10 @@ const rowWith = (label) => (element) => element.props['data-deck-row'] === '' &&
 
 const results = []
 function test(name, fn) {
-  try { fn(); results.push({ ok: true, name }) }
-  catch (error) { results.push({ ok: false, name, reason: error instanceof Error ? error.message : String(error) }) }
+  results.push((async () => {
+    try { await fn(); return { ok: true, name } }
+    catch (error) { return { ok: false, name, reason: error instanceof Error ? error.message : String(error) } }
+  })())
 }
 
 test('只注册一个 settings.section，nav 叫 Deck 设置', () => {
@@ -338,6 +341,77 @@ test('点手机连接整行会打开手机助手权限引导，已连接时也�
   }
 })
 
-const failed = results.filter(result => !result.ok)
-console.log(JSON.stringify({ total: results.length, failed: failed.length, results }, null, 2))
+test('将多段压缩包原样交给二进制上传，上传或发送失败可重试同一会话', async () => {
+  const file = Buffer.alloc(360_000).map((_, index) => index % 251)
+  const pending = { token: 'batch', files: [{ name: 'migration.tar.gz', bytes: file.length }] }
+  const events = []
+  function element(tag) {
+    return {
+      tag, children: [], style: {}, attributes: {}, listeners: {},
+      appendChild(child) { this.children.push(child) },
+      setAttribute(key, value) { this.attributes[key] = value },
+      addEventListener(name, listener) { this.listeners[name] = listener },
+      remove() { body.children = body.children.filter(child => child !== this) },
+    }
+  }
+  const body = element('body')
+  setup({
+    document: { body, createElement: element, querySelector: () => body.children[0] ?? null },
+    bridge: {
+      pendingShare: () => JSON.stringify(pending),
+      readShareFile: (token, index, offset, length) => {
+        assert.equal(token, 'batch')
+        assert.equal(index, 0)
+        assert.ok(length <= 256 * 1024)
+        return file.subarray(offset, offset + length).toString('base64')
+      },
+      finishShare: (token, done) => events.push(['finish', token, done]),
+    },
+    context: {
+      fileUpload: { async upload(sessionId, blob, name) {
+        assert.equal(sessionId, 'new-session')
+        assert.ok(blob instanceof Blob)
+        assert.equal(name, 'migration.tar.gz')
+        assert.deepEqual(Buffer.from(await blob.arrayBuffer()), file)
+        events.push(['upload'])
+        if (events.filter(([event]) => event === 'upload').length === 1) {
+          return { ok: false, error: { message: '测试上传失败' } }
+        }
+        return { ok: true, value: { receiptId: 'receipt' } }
+      } },
+      remote: { session: {
+        create: async () => { events.push(['create']); return { ok: true, value: { sessionId: 'new-session' } } },
+        list: async () => ({ ok: true, value: [] }),
+        prompt: async ({ content }) => {
+          assert.equal(content[0].receiptId, 'receipt')
+          events.push(['prompt'])
+          return events.filter(([event]) => event === 'prompt').length === 1
+            ? { ok: false, error: { message: '测试发送失败' } }
+            : { ok: true, value: {} }
+        },
+      } },
+    },
+  })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const confirm = find(body, node => node.tag === 'button' && node.textContent === '导入')
+  assert.ok(confirm)
+  await confirm.listeners.click()
+  assert.ok(find(body, node => node.textContent === '测试上传失败'))
+  assert.equal(confirm.disabled, false)
+  assert.deepEqual(events, [['create'], ['upload']])
+  await confirm.listeners.click()
+  assert.ok(find(body, node => node.textContent === '测试发送失败'))
+  assert.equal(confirm.disabled, false)
+  assert.deepEqual(events, [['create'], ['upload'], ['upload'], ['prompt']])
+  await confirm.listeners.click()
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.deepEqual(events, [
+    ['create'], ['upload'], ['upload'], ['prompt'], ['upload'], ['prompt'], ['finish', 'batch', true],
+  ])
+  assert.equal(body.children.length, 0)
+})
+
+const completed = await Promise.all(results)
+const failed = completed.filter(result => !result.ok)
+console.log(JSON.stringify({ total: completed.length, failed: failed.length, results: completed }, null, 2))
 if (failed.length > 0) process.exit(1)
