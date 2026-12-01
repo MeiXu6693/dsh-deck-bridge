@@ -1,6 +1,6 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "DSH Deck APP settings section for DSH Web settings",
   "type": "module",
   "main": "lib/index.js",
