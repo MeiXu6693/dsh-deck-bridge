@@ -13,7 +13,10 @@ test('all bundle components are present in the published archive and phone contr
   const patch = readFileSync(new URL('../' + manifest.dsh.bundle.patch, import.meta.url), 'utf8')
   const entries = [...patch.matchAll(/^ +name: (\S+)$/gm)].map(([, name]) => name)
   assert.deepEqual(entries, [manifest.name, ...manifest.bundleDependencies])
-  assert.match(patch, /^    - id: dsh-deck-phone\n      name: dsh-deck-phone$/m)
+  const phone = patch.split(/^    - id: dsh-deck-phone$/m)[1]?.split(/^    - id: /m)[0]
+  assert.ok(phone)
+  assert.doesNotMatch(phone, /^      disabled: true$/m)
+  assert.equal(manifest.publishConfig.tag, 'bundle')
   assert.deepEqual([...manifest.bundleDependencies].sort(), Object.keys(manifest.dependencies).sort())
   for (const name of manifest.bundleDependencies) {
     const relative = 'node_modules/' + name + '/package.json'

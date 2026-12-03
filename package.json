@@ -61,5 +61,8 @@
     "deepseek-harness",
     "deck",
     "android"
-  ]
+  ],
+  "publishConfig": {
+    "tag": "bundle"
+  }
 }
