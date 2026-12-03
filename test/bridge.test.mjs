@@ -38,7 +38,7 @@ function setup(options = {}) {
     Button: (props) => React.createElement('button', {
       type: 'button', 'data-ui': 'button', variant: props.variant, size: props.size, onClick: props.onClick,
     }, props.children),
-    Modal: (props) => props.open ? React.createElement('div', { 'data-ui': 'modal' }, props.title, props.children, props.footer) : null,
+    Modal: (props) => props.open ? React.createElement('div', { 'data-ui': 'modal', onClose: props.onClose, description: props.description }, props.title, props.children, props.footer) : null,
     Switch: (props) => React.createElement('button', {
       type: 'button', 'data-ui': 'switch', role: 'switch', 'aria-checked': props.checked,
       'aria-label': props.label, onClick: () => { props.onChange(!props.checked); },
@@ -62,6 +62,7 @@ function setup(options = {}) {
     addEventListener() {},
     setTimeout: options.setTimeout ?? setTimeout, clearTimeout,
     DeckSettingsDocumentBridge: options.documentBridge,
+    DeckPhoneHandoffBridge: options.handoffBridge,
     removeEventListener() {},
   }
   if (options.settings !== undefined || options.bridge) {
@@ -193,9 +194,10 @@ test('设置内容从连接分组开始，侧栏保留 Deck 设置名称', () =>
   assert.equal(tree.children[0].children[0].type, 'h3')
   assert.equal(labels.includes('Deck 设置'), false)
   assert.equal(labels.includes('本机权限、连接状态与 Deck 能力'), false)
-  for (const label of ['连接', '通知与后台任务', '手机预览与操控', '按需权限', '能力', '诊断与关于', '版本通道']) {
+  for (const label of ['连接', '通知与后台任务', '手机预览与操控', '按需权限', '能力', '诊断与关于']) {
     assert.ok(labels.includes(label), `缺少 ${label}`)
   }
+  assert.equal(labels.includes('版本通道'), false)
   assert.ok(labels.includes('运行中'), 'host.alive 应显示运行中')
   assert.equal(labels.includes('任务面板'), false, '任务面板入口应已移除')
   assert.equal(source.includes("'openJobs'"), false, '不该再调用快捷面板')
@@ -240,7 +242,7 @@ test('在 DSH 设置直接显示原生权限清单，按行调用对应权限', 
     },
   })
   const tree = render(state.registrations[0].component())
-  const permissions = permissionGroups.flatMap(group => group.rows)
+  const permissions = permissionGroups.flatMap(group => group.rows).filter(row => row.key !== 'overlay')
   for (const permission of permissions) {
     const row = find(tree, rowWith(permission.title))
     assert.equal(row.type, 'button')
@@ -252,17 +254,30 @@ test('在 DSH 设置直接显示原生权限清单，按行调用对应权限', 
   assert.equal(find(tree, rowWith('权限设置')), undefined)
 })
 
-test('小窗自动消失是原生 Switch，切换不再整页刷新', () => {
+test('悬浮窗设置集中四项，沿用自动消失值并保留系统权限入口', () => {
   const calls = []
-  const { state } = setup({ settings: { previewAutoHide: false }, bridge: { setPreviewAutoHide: (value) => calls.push(value) } })
-  const tree = render(state.registrations[0].component())
-  const toggle = find(tree, ui('switch'))
-  assert.ok(toggle, '找不到开关')
-  assert.equal(toggle.props['aria-checked'], false)
-  assert.equal(toggle.props['aria-label'], '小窗自动消失')
-  toggle.props.onClick()
-  assert.deepEqual(calls, [true])
-  assert.equal(state.reloaded, undefined, '不应再整页 reload')
+  const { renderSettings } = setup({
+    settings: { permissionGroups, floatingVisible: true, previewVisible: true, previewOutside: true, previewAutoHide: true },
+    bridge: {
+      setFloatingPreference(key, value) { calls.push([key, value]); return true },
+      setPreviewAutoHide(value) { calls.push(['previewAutoHide', value]) },
+      requestPermission(key) { calls.push(key) },
+    },
+  })
+  assert.equal(find(renderSettings(), rowWith('小窗自动消失')), undefined)
+  assert.equal(find(renderSettings(), rowWith('副屏自动消失')), undefined)
+  find(renderSettings(), rowWith('悬浮窗设置')).props.onClick()
+  const modal = () => find(renderSettings(), ui('modal'))
+  const labels = ['悬浮窗是否显示', '副屏是否显示', 'APP外副屏是否显示', '副屏自动消失']
+  assert.deepEqual(texts(modal()).filter(text => labels.includes(text)), labels)
+  for (const title of labels) {
+    const toggle = () => find(find(modal(), rowWith(title)), ui('switch'))
+    assert.equal(toggle().props['aria-checked'], true)
+    toggle().props.onClick()
+    assert.equal(toggle().props['aria-checked'], false)
+  }
+  find(modal(), el => ui('button')(el) && texts(el).includes('系统悬浮窗权限')).props.onClick()
+  assert.deepEqual(calls, [['floatingVisible', false], ['previewVisible', false], ['previewOutside', false], ['previewAutoHide', false], 'overlay'])
 })
 
 test('音量键熄屏读取原生开关，原生确认写入后才更新', () => {
@@ -276,7 +291,11 @@ test('音量键熄屏读取原生开关，原生确认写入后才更新', () =>
       },
     },
   })
-  const toggle = (render) => find(find(render(), rowWith('音量键熄屏')), ui('switch'))
+  const entry = find(renderSettings(), rowWith('音量键熄屏'))
+  assert.equal(entry.type, 'button')
+  assert.equal(find(entry, ui('switch')), undefined)
+  entry.props.onClick()
+  const toggle = (render) => find(find(render(), ui('modal')), ui('switch'))
   assert.equal(toggle(renderSettings).props['aria-checked'], false)
   toggle(renderSettings).props.onClick()
   assert.equal(toggle(renderSettings).props['aria-checked'], false)
@@ -290,28 +309,106 @@ test('音量键熄屏读取原生开关，原生确认写入后才更新', () =>
   assert.equal(find(older.renderSettings(), rowWith('音量键熄屏')), undefined)
 })
 
-test('切换通道要确认，取消不下载，确认后继续显示已安装通道', () => {
+test('音量键方案可在熄屏与遮罩间来回切换', () => {
+  const calls = []
+  const { renderSettings } = setup({
+    settings: { volumeKeyDarkScreen: true, darkScreenMode: 'ScreenOff' },
+    bridge: { setDarkScreenMode(value) { calls.push(value); return true } },
+  })
+  find(renderSettings(), rowWith('音量键熄屏')).props.onClick()
+  const modal = () => find(renderSettings(), ui('modal'))
+  assert.ok(find(modal(), ui('switch')))
+  const mode = () => find(find(modal(), rowWith('音量键方案')), ui('segmented'))
+  for (const value of ['Overlay', 'ScreenOff']) {
+    find(mode(), element => element.props['data-option'] === value).props.onClick()
+    assert.equal(mode().props['data-value'], value)
+  }
+  assert.deepEqual(calls, ['Overlay', 'ScreenOff'])
+})
+
+test('诊断与关于的更新按钮自动检查，依赖插件为一个更新项', () => {
+  const calls = []
+  const rows = Object.fromEntries(['bridge', 'touch', 'runtime', 'apk'].map(key => [
+    key, { current: '0.4.2', version: '0.4.3', phase: 'available' },
+  ]))
+  const { renderSettings } = setup({
+    settings: { runtimeVersion: '0.4.2', runtimeChannel: 'latest', deckUpdates: { channel: 'latest', rows } },
+    bridge: {
+      checkDeckUpdates(channel) { calls.push(['check', channel]); return true },
+      downloadDeckUpdate(key) { calls.push(['download', key]); return true },
+    },
+  })
+  const about = find(renderSettings(), element => element.children[0]?.type === 'h3' && texts(element.children[0]).includes('诊断与关于'))
+  const labels = texts(about)
+  assert.ok(labels.indexOf('APP 版本') < labels.indexOf('DSH 运行时'))
+  const row = find(about, rowWith('DSH 运行时'))
+  assert.ok(texts(row).includes('0.4.2'))
+  assert.ok(find(row, ui('segmented')))
+  find(row, element => ui('button')(element) && texts(element).includes('检查更新')).props.onClick()
+  const modal = find(renderSettings(), ui('modal'))
+  assert.equal(modal.props.description, undefined)
+  for (const name of ['DSH 运行时', 'Deck 插件组合包', 'APP 版本']) {
+    assert.ok(find(modal, rowWith(name)))
+  }
+  assert.equal(find(modal, rowWith('Bridge 插件')), undefined)
+  assert.equal(find(modal, rowWith('Touch 插件')), undefined)
+  find(find(modal, rowWith('Deck 插件组合包')), ui('button')).props.onClick()
+  find(modal, element => ui('button')(element) && texts(element).includes('一键更新')).props.onClick()
+  assert.deepEqual(calls, [['check', 'latest'], ['download', 'plugins'], ['download', 'all']])
+})
+
+test('整组更新显示组合包的当前和目标版本', () => {
+  const calls = []
+  const rows = Object.fromEntries(['plugins', 'runtime', 'apk'].map(key => [
+    key, { current: '0.4.2', version: '0.4.3', phase: 'available' },
+  ]))
+  const { renderSettings } = setup({
+    settings: { runtimeVersion: '0.4.2', runtimeChannel: 'latest', deckUpdates: { channel: 'latest', rows } },
+    bridge: {
+      checkDeckUpdates(channel) { calls.push(['check', channel]); return true },
+      downloadDeckUpdate(key) { calls.push(['download', key]); return true },
+    },
+  })
+  const about = find(renderSettings(), element => element.children[0]?.type === 'h3' && texts(element.children[0]).includes('诊断与关于'))
+  const labels = texts(about)
+  assert.ok(labels.indexOf('APP 版本') < labels.indexOf('DSH 运行时'))
+  const row = find(about, rowWith('DSH 运行时'))
+  assert.ok(texts(row).includes('0.4.2'))
+  assert.ok(find(row, ui('segmented')))
+  find(row, element => ui('button')(element) && texts(element).includes('检查更新')).props.onClick()
+  const modal = find(renderSettings(), ui('modal'))
+  assert.equal(modal.props.description, undefined)
+  for (const name of ['DSH 运行时', 'Deck 插件组合包', 'APP 版本']) {
+    assert.ok(find(modal, rowWith(name)))
+  }
+  assert.ok(texts(find(modal, rowWith('Deck 插件组合包'))).some(text => text.includes('0.4.2 → 0.4.3')))
+  assert.equal(find(modal, rowWith('Bridge 插件')), undefined)
+  assert.equal(find(modal, rowWith('Touch 插件')), undefined)
+  find(find(modal, rowWith('Deck 插件组合包')), ui('button')).props.onClick()
+  find(modal, element => ui('button')(element) && texts(element).includes('一键更新')).props.onClick()
+  assert.deepEqual(calls, [['check', 'latest'], ['download', 'plugins'], ['download', 'all']])
+})
+
+test('点运行时通道立即检查目标版本，关闭弹窗仍显示已安装通道', () => {
   const calls = []
   const { renderSettings } = setup({
     settings: { runtimeChannel: 'latest', runtimeVersion: '0.2.3', updateChannel: 'alpha', update: { phase: 'idle' } },
-    bridge: { setUpdateChannel: (tag) => calls.push(tag) },
+    bridge: {
+      checkDeckUpdates(tag) { calls.push(['check', tag]); return true },
+      downloadDeckUpdate(key) { calls.push(['download', key]); return true },
+      setUpdateChannel(tag) { calls.push(['legacy download', tag]); },
+    },
   })
   const choice = () => find(renderSettings(), (element) => element.props['data-option'] === 'alpha')
   const dialog = () => find(renderSettings(), ui('modal'))
-  const action = (label) => find(dialog(), (element) => ui('button')(element) && texts(element).includes(label))
   assert.equal(find(renderSettings(), ui('segmented')).props['data-value'], 'latest')
-
   choice().props.onClick()
-  assert.ok(texts(dialog()).includes('切换到 alpha？'))
-  assert.deepEqual(calls, [])
-  action('取消').props.onClick()
+  assert.ok(texts(dialog()).includes('检查更新'))
+  assert.ok(find(dialog(), rowWith('DSH 运行时')))
+  assert.equal(find(renderSettings(), ui('segmented')).props['data-value'], 'alpha')
+  assert.deepEqual(calls, [['check', 'alpha']])
+  dialog().props.onClose()
   assert.equal(dialog(), undefined)
-  assert.deepEqual(calls, [])
-
-  choice().props.onClick()
-  action('确认下载').props.onClick()
-  assert.equal(dialog(), undefined)
-  assert.deepEqual(calls, ['alpha'])
   assert.equal(find(renderSettings(), ui('segmented')).props['data-value'], 'latest')
 })
 
@@ -486,6 +583,28 @@ test('配置文件通过 Bridge 弹窗读取，用原版本保存修改', async 
   assert.deepEqual(requests[2], { id: 3, action: 'export' })
   assert.ok(texts(renderSettings(1)).includes('已导出配置文件'))
   assert.equal(listeners.size, 0)
+})
+
+test('正在等待的 hand_to_user 按钮只打开所属会话和调用', () => {
+  const messages = []
+  const { state } = setup({
+    document: { documentElement: { lang: 'zh-CN' } },
+    handoffBridge: { postMessage: value => messages.push(JSON.parse(value)) },
+  })
+  const registration = state.registrations.find(({ spec }) => spec.name === 'tool.call.toolview')
+  assert.equal(registration.spec.key, 'mcp__deck_phone__hand_to_user')
+  const props = {
+    callId: 'call-first',
+    block: { argsRaw: '{"message":"请在副屏登录"}' },
+    ...registration.spec.inject('session-one'),
+  }
+  const pending = render(registration.component({ ...props, phase: 'start' }))
+  assert.ok(texts(pending).includes('请在副屏登录'))
+  find(pending, ui('button')).props.onClick()
+  assert.deepEqual(messages, [{ sessionId: 'session-one', callId: 'call-first' }])
+  assert.equal(find(render(registration.component({ ...props, phase: 'result' })), ui('button')), undefined)
+  const withoutBridge = setup()
+  assert.equal(withoutBridge.state.registrations.some(({ spec }) => spec.name === 'tool.call.toolview'), false)
 })
 
 const completed = await Promise.all(results)

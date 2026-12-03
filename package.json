@@ -1,7 +1,7 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.2.11",
-  "description": "DSH Deck APP settings section for DSH Web settings",
+  "version": "0.3.0",
+  "description": "DSH Deck bundle for Deck settings, touch navigation, and phone control",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -18,7 +18,8 @@
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-ui-settings"
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-tool"
       ]
     },
     "bundle": {
@@ -32,10 +33,33 @@
     "cordis.patch.yml",
     "LICENSE",
     "NOTICE",
-    "locale"
+    "locale",
+    "README.md"
   ],
   "license": "Apache-2.0",
   "scripts": {
-    "test": "node test/bridge.test.mjs"
-  }
+    "test": "node test/bridge.test.mjs && node --test test/bundle.test.mjs"
+  },
+  "dependencies": {
+    "dsh-deck-touch": "0.2.1",
+    "dsh-deck-phone": "0.1.1"
+  },
+  "bundleDependencies": [
+    "dsh-deck-touch",
+    "dsh-deck-phone"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MeiXu6693/dsh-deck-bridge.git"
+  },
+  "homepage": "https://github.com/MeiXu6693/dsh-deck-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/MeiXu6693/dsh-deck-bridge/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "deck",
+    "android"
+  ]
 }

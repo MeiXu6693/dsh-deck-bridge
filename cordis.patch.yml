@@ -1,3 +1,7 @@
 - insert:
     - id: dsh-deck-bridge
       name: dsh-deck-bridge
+    - id: dsh-deck-touch
+      name: dsh-deck-touch
+    - id: dsh-deck-phone
+      name: dsh-deck-phone
