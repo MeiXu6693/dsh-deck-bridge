@@ -41,8 +41,8 @@
     "test": "node test/bridge.test.mjs && node --test test/bundle.test.mjs"
   },
   "dependencies": {
-    "dsh-deck-touch": "0.2.1",
-    "dsh-deck-phone": "0.1.1"
+    "dsh-deck-phone": "0.1.2",
+    "dsh-deck-touch": "0.2.3"
   },
   "bundleDependencies": [
     "dsh-deck-touch",
