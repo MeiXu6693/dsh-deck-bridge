@@ -36,7 +36,7 @@ function setup(options = {}) {
   // 原生组件库的替身：形状与真实 primitives 一致，只记录收到的 props。
   const primitives = {
     Button: (props) => React.createElement('button', {
-      type: 'button', 'data-ui': 'button', variant: props.variant, size: props.size, onClick: props.onClick,
+      type: 'button', 'data-ui': 'button', variant: props.variant, size: props.size, disabled: props.disabled, onClick: props.onClick,
     }, props.children),
     Modal: (props) => props.open ? React.createElement('div', { 'data-ui': 'modal', onClose: props.onClose, description: props.description }, props.title, props.children, props.footer) : null,
     Switch: (props) => React.createElement('button', {
@@ -95,7 +95,9 @@ function setup(options = {}) {
     hook = 0
     return render(state.registrations[index].component())
   }
-  return { module, state, window, renderSettings }
+  const resetView = () => { hook = 0; hooks.length = 0 }
+  const resetHooks = () => { hook = 0 }
+  return { module, state, window, renderSettings, resetView, resetHooks }
 }
 
 function walk(node, parent, visit) {
@@ -605,6 +607,106 @@ test('正在等待的 hand_to_user 按钮只打开所属会话和调用', () => 
   assert.equal(find(render(registration.component({ ...props, phase: 'result' })), ui('button')), undefined)
   const withoutBridge = setup()
   assert.equal(withoutBridge.state.registrations.some(({ spec }) => spec.name === 'tool.call.toolview'), false)
+})
+
+// 手机占用/授权卡片：错误码来自手机工具结果里的统一 JSON。
+function phoneRegistration(state, name = 'phone_tap') {
+  return state.registrations.find(({ spec }) => spec.name === 'tool.call.toolview'
+    && spec.key === 'mcp__deck_phone__' + name)
+}
+
+function phoneResult(props, payload) {
+  const text = typeof payload === 'string' ? payload : JSON.stringify(payload)
+  return {
+    callId: 'call-phone', toolName: 'mcp__deck_phone__phone_tap', phase: 'result',
+    block: { isError: true, content: [{ type: 'text', text }] },
+    ...props,
+  }
+}
+
+test('手机占用和授权错误码渲染成卡片', () => {
+  const { state } = setup({ bridge: {
+    requestPhoneTakeover: () => true,
+    approvePhoneRequest: () => true,
+    declinePhoneRequest: () => true,
+  } })
+  const registration = phoneRegistration(state)
+  assert.ok(registration, '应注册手机工具视图')
+  const inject = registration.spec.inject('session-one')
+
+  for (const code of ['phone_in_use', 'phone_awaiting_takeover']) {
+    const tree = render(registration.component(phoneResult({ ...inject }, { ok: false, error: code })))
+    const card = find(tree, element => element.props['data-deck-phone-takeover'] === '')
+    assert.ok(card, `${code} 应显示接管卡片`)
+    for (const text of ['另一个会话正在使用手机', '这个会话要操作手机，需要先取得控制权。']) {
+      assert.ok(texts(card).includes(text), `${code} 缺少 ${text}`)
+    }
+  }
+
+  const permission = render(registration.component(phoneResult({ ...inject }, {
+    ok: false, error: 'phone_permission_required',
+    title: '允许操作微信？', detail: '这一步要点击发送', requestKey: 42, rememberable: true,
+  })))
+  const card = find(permission, element => element.props['data-deck-phone-permission'] === '')
+  assert.ok(card, '授权错误码应显示授权卡片')
+  assert.ok(texts(card).includes('允许操作微信？'))
+  assert.ok(texts(card).includes('这一步要点击发送'))
+  assert.ok(texts(card).includes('本次会话都允许'), 'rememberable 时提供本会话允许')
+})
+
+test('手机卡片按钮调用对应原生桥方法', () => {
+  const calls = []
+  const { state, resetView, resetHooks } = setup({ bridge: {
+    requestPhoneTakeover: (sessionId) => { calls.push(['takeover', sessionId]); return true },
+    approvePhoneRequest: (...args) => { calls.push(['approve', ...args]); return true },
+    declinePhoneRequest: (...args) => { calls.push(['decline', ...args]); return true },
+  } })
+  const registration = phoneRegistration(state)
+  const inject = registration.spec.inject('session-one')
+  const view = payload => registration.component(phoneResult({ ...inject }, payload))
+  const button = (tree, label) => find(tree, element => ui('button')(element) && texts(element).includes(label))
+  const mount = payload => { resetView(); return render(view(payload)) }
+  const takeover = { ok: false, error: 'phone_awaiting_takeover' }
+  const permission = { ok: false, error: 'phone_permission_required', requestKey: 42, rememberable: true }
+
+  button(mount(takeover), '强行接管').props.onClick()
+  assert.deepEqual(calls, [['takeover', 'session-one']])
+  resetHooks()
+  const waiting = button(render(view(takeover)), '等待中…')
+  assert.equal(waiting.props.disabled, true, '接管后按钮置灰')
+
+  calls.length = 0
+  const waitCard = mount(takeover)
+  button(waitCard, '继续等待').props.onClick()
+  assert.deepEqual(calls, [], '继续等待不发请求')
+  resetHooks()
+  assert.equal(render(view(takeover)), null, '继续等待只关掉卡片')
+
+  button(mount(permission), '允许一次').props.onClick()
+  button(mount(permission), '本次会话都允许').props.onClick()
+  button(mount(permission), '拒绝').props.onClick()
+  assert.deepEqual(calls, [['approve', 42], ['approve', 42, true], ['decline', 42]])
+})
+
+test('旧版 App 缺少接管/授权方法时只显示卡片文案', () => {
+  const { state } = setup({ bridge: {} })
+  const registration = phoneRegistration(state)
+  assert.ok(registration, '注册不依赖接管方法')
+  const inject = registration.spec.inject('session-one')
+
+  const takeover = render(registration.component(phoneResult({ ...inject }, { ok: false, error: 'phone_in_use' })))
+  const takeoverCard = find(takeover, element => element.props['data-deck-phone-takeover'] === '')
+  assert.ok(takeoverCard, '说明照常显示')
+  assert.equal(find(takeoverCard, element => ui('button')(element) && texts(element).includes('强行接管')), undefined)
+  assert.ok(find(takeoverCard, element => ui('button')(element) && texts(element).includes('继续等待')), '本地按钮保留')
+
+  const permission = render(registration.component(phoneResult({ ...inject }, {
+    ok: false, error: 'phone_permission_required', requestKey: 7, rememberable: true,
+  })))
+  const permissionCard = find(permission, element => element.props['data-deck-phone-permission'] === '')
+  assert.ok(permissionCard, '说明照常显示')
+  assert.ok(texts(permissionCard).includes('需要确认手机操作'), '没有 title 时用默认标题')
+  assert.equal(find(permissionCard, ui('button')), undefined)
 })
 
 const completed = await Promise.all(results)
