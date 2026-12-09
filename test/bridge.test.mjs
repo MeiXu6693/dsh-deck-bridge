@@ -188,22 +188,30 @@ test('不安装 DeckShellNav（导航归 dsh-deck-touch）', () => {
 test('界面只用 DSH 原生 primitives，没有自建样式', () => {
   const { state } = setup()
   assert.ok(state.requires.includes('@deepseek-ai/dsh-client-ui-primitives'))
-  for (const banned of ['style:', 'cssText', 'className', 'borderRadius', 'fontSize', 'rgba(', 'SHARE_STYLE']) {
+  for (const banned of ['cssText', 'className', 'SHARE_STYLE', 'rgba(']) {
     assert.equal(source.includes(banned), false, `不该再手写 ${banned}`)
   }
-  assert.ok(source.includes('DisclosureRow'), '设置行应复用原生 DisclosureRow')
   assert.ok(source.includes("@deepseek-ai/dsh-client-ui-primitives"), '仍应依赖原生 primitives')
-  assert.ok(source.includes('Tag'), '状态应复用原生 Tag')
+  // 设置页几何照抄设备上 DSH 原生设置页（真机 CSSOM 量到的值），不是自拟数字。
+  for (const native of [
+    "gap: '28px'",
+    "fontSize: '13px'",
+    'var(--dsw-alias-settings-card-fill, transparent)',
+    'var(--dsw-radius-xl)',
+    "borderBottom: '0.5px solid var(--dsw-alias-border-l2)'",
+    "padding: '16px 0'",
+  ]) assert.ok(source.includes(native), `缺少原生几何：${native}`)
   assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings'), '仍应声明设置页插件')
 })
 
 test('没有 DeckShellBridge 也能渲染成 Deck 设置', () => {
   const { state } = setup()
   const tree = render(state.registrations[0].component())
-  assert.equal(tree.type, 'section')
+  assert.equal(tree.type, 'div')
   assert.equal(tree.props['aria-label'], 'Deck 设置')
   assert.equal(tree.props['data-deck-settings'], 'app')
-  assert.equal(tree.props.style, undefined, '根节点不该带内联样式')
+  assert.equal(tree.props.style.display, 'flex')
+  assert.equal(tree.props.style.gap, '28px', '与原生设置分区一致的 28px 间距')
 })
 
 const permissionGroups = [
@@ -239,46 +247,59 @@ test('设置内容从连接分组开始，侧栏保留 Deck 设置名称', () =>
   assert.equal(source.includes("'openJobs'"), false, '不该再调用快捷面板')
 })
 
-test('每一行都由原生 DisclosureRow 渲染，整页没有内联样式', () => {
+test('每一行都是原生设置行：左标题/说明、右侧值与控件', () => {
   const { state } = setup({ settings: { host: { alive: true }, permissionGroups } })
   const tree = render(state.registrations[0].component())
   const rows = []
   walk(tree, null, element => { if (element.props['data-deck-row'] === '') rows.push(element) })
   assert.ok(rows.length >= 10, `设置行太少：${rows.length}`)
   for (const item of rows) {
-    assert.equal(item.props.style, undefined, '行不该自带内联样式')
-    assert.ok(find(item, ui('disclosure-row')), '行应该由原生 DisclosureRow 渲染')
+    assert.equal(item.props.style.padding, '16px 0', '行上下 16px')
+    assert.equal(item.props.style.display, 'flex')
+    assert.ok(String(item.props.style.borderBottom).includes('0.5px') || item.props.style.borderBottom === 'none', '行间 0.5px 分隔线，末行去掉')
+    assert.ok(item.children[0].props.style.flex === '1 1 0%', '行首是左右布局的文本块')
   }
+  const group = tree.children[0]
+  assert.equal(group.type, 'section')
+  assert.equal(group.props['data-deck-group'], '')
+  assert.equal(group.children[0].type, 'h3')
+  assert.equal(group.children[0].props.style.fontSize, '13px', '组标题 13/22/500')
+  assert.ok(String(group.children[1].props.style.border).includes('settings-card-stroke'), '组内容在原生卡片里')
+  assert.equal(group.children[1].props.style.padding, '0 16px')
 })
 
-test('连接状态用原生 StateDot 表达', () => {
+test('连接行用文案表达状态，不再给每行画状态点', () => {
   const { state } = setup({ settings: { host: { alive: true } } })
   const tree = render(state.registrations[0].component())
   const row = find(tree, rowWith('DSH 连接'))
-  const dot = find(row, ui('state-dot'))
-  assert.equal(dot.props['data-state'], 'done')
+  assert.ok(row, '缺少 DSH 连接行')
+  assert.equal(find(row, ui('state-dot')), undefined, '设置行没有状态点')
+  assert.ok(texts(row).includes('运行中'), '状态用文案')
 })
 
-test('在 DSH 设置直接显示原生权限清单，按行调用对应权限', () => {
-  const requested = []
+test('在 DSH 设置直接显示原生权限清单，整行可点', () => {
+  const opened = []
   const { state } = setup({
     settings: { permissionGroups },
     bridge: {
-      requestPermission: (key) => requested.push(key),
-      openPermissionGuide: () => { throw new Error('The permissions list stays in DSH settings') },
+      openPermissionTarget: (key) => { opened.push(key); return true },
     },
   })
   const tree = render(state.registrations[0].component())
-  const permissions = permissionGroups.flatMap(group => group.rows).filter(row => row.key !== 'overlay')
+  // overlay 行走自己的悬浮窗弹窗，phoneHelper 没有可跳的系统页。
+  const permissions = permissionGroups.flatMap(group => group.rows)
+    .filter(row => row.key !== 'overlay' && row.key !== 'phoneHelper')
   for (const permission of permissions) {
     const row = find(tree, rowWith(permission.title))
     assert.ok(row, `缺少 ${permission.title}`)
-    assert.equal(find(row, ui('tag')).props['data-tone'], permission.enabled ? 'success' : 'neutral')
+    assert.equal(row.type, 'button', '权限行整行可点')
     assert.ok(texts(row).includes(permission.status))
-    button(row, permission.enabled ? '查看' : '去开启').props.onClick()
+    row.props.onClick()
   }
-  assert.deepEqual(requested, permissions.map(permission => permission.key))
-  assert.equal(find(find(tree, rowWith('通知')), ui('state-dot')).props['data-state'], 'done')
+  assert.deepEqual(opened, permissions.map(permission => permission.key))
+  const helper = find(tree, rowWith('手机助手'))
+  assert.equal(helper.type, 'div', '手机助手行不跳转（原生返回 false）')
+  assert.ok(texts(helper).some(text => text.includes('无障碍') && text.includes('Shizuku')), '助手说明就地展开')
   assert.equal(find(tree, rowWith('权限设置')), undefined)
 })
 
@@ -289,12 +310,12 @@ test('悬浮窗设置集中四项，沿用自动消失值并保留系统权限�
     bridge: {
       setFloatingPreference(key, value) { calls.push([key, value]); return true },
       setPreviewAutoHide(value) { calls.push(['previewAutoHide', value]) },
-      requestPermission(key) { calls.push(key) },
+      openPermissionTarget(key) { calls.push(key); return true },
     },
   })
   assert.equal(find(renderSettings(), rowWith('小窗自动消失')), undefined)
   assert.equal(find(renderSettings(), rowWith('副屏自动消失')), undefined)
-  button(find(renderSettings(), rowWith('悬浮窗设置')), '打开').props.onClick()
+  find(renderSettings(), rowWith('悬浮窗设置')).props.onClick()
   const modal = () => find(renderSettings(), ui('modal'))
   const labels = ['悬浮窗是否显示', '副屏是否显示', 'APP外副屏是否显示', '副屏自动消失']
   assert.deepEqual(texts(modal()).filter(text => labels.includes(text)), labels)
@@ -321,7 +342,7 @@ test('音量键熄屏读取原生开关，原生确认写入后才更新', () =>
   })
   const entry = find(renderSettings(), rowWith('音量键熄屏'))
   assert.equal(find(entry, ui('switch')), undefined)
-  button(entry, '设置').props.onClick()
+  entry.props.onClick()
   const toggle = () => find(find(renderSettings(), ui('modal')), ui('switch'))
   assert.equal(toggle().props['aria-checked'], false)
   toggle().props.onClick()
@@ -342,7 +363,7 @@ test('音量键方案可在熄屏与遮罩间来回切换', () => {
     settings: { volumeKeyDarkScreen: true, darkScreenMode: 'ScreenOff' },
     bridge: { setDarkScreenMode(value) { calls.push(value); return true } },
   })
-  button(find(renderSettings(), rowWith('音量键熄屏')), '设置').props.onClick()
+  find(renderSettings(), rowWith('音量键熄屏')).props.onClick()
   const modal = () => find(renderSettings(), ui('modal'))
   assert.ok(find(modal(), ui('switch')))
   const mode = () => find(find(modal(), rowWith('音量键方案')), ui('segmented'))
@@ -449,15 +470,39 @@ test('下载中显示进度且控件禁用', () => {
   assert.equal(find(tree, ui('segmented')).props['data-value'], 'latest')
 })
 
-test('点手机连接行里的设置按钮会打开手机助手权限引导', () => {
+test('手机连接行只显示状态，不再跳手机助手权限页', () => {
   for (const phone of ['未配对', '连接中', '运行中']) {
-    const calls = []
-    const { state } = setup({ settings: { phone }, bridge: { requestPermission: (key) => calls.push(key) } })
+    const { state } = setup({
+      settings: { phone },
+      bridge: { openPermissionTarget: () => { throw new Error('这一行不该跳权限页') } },
+    })
     const row = find(render(state.registrations[0].component()), rowWith('手机连接'))
     assert.ok(texts(row).includes(phone))
-    button(row, '设置').props.onClick()
-    assert.deepEqual(calls, ['phoneHelper'])
+    assert.equal(row.type, 'div')
+    assert.equal(row.props.onClick, undefined)
   }
+})
+
+test('手机权限行优先读原生 phoneStatus()，按 key 分成原生分组', () => {
+  const rows = [
+    { key: 'notifications', title: '通知', status: '已开启', on: true },
+    { key: 'battery', title: '不限制电池用量', status: '去开启', on: false },
+    { key: 'overlay', title: '悬浮窗', status: '去开启', on: false },
+    { key: 'phoneHelper', title: '手机助手', status: '未连接', on: false },
+    { key: 'installedApps', title: '应用列表', status: '已开启', on: true },
+    { key: 'camera', title: '相机', status: '去开启', on: false },
+  ]
+  const { state } = setup({ settings: {}, bridge: { phoneStatus: () => JSON.stringify({ rows }) } })
+  const tree = render(state.registrations[0].component())
+  const labels = texts(tree)
+  for (const item of rows.filter(row => row.key !== 'overlay')) assert.ok(labels.includes(item.title), `缺少 ${item.title}`)
+  // overlay 行本身就是打开悬浮窗设置的那一行。
+  assert.ok(labels.includes('悬浮窗设置'))
+  assert.ok(labels.includes('通知与后台任务') && labels.includes('按需权限'), '按 key 分成原生分组')
+  const camera = find(tree, rowWith('相机'))
+  assert.equal(camera.type, 'button', '有系统页的权限行可点')
+  assert.equal(find(tree, rowWith('应用列表')).type, 'button', 'installedApps 也要显示')
+  assert.equal(find(tree, rowWith('手机助手')).type, 'div', '手机助手行不跳转')
 })
 
 test('配置文件通过 Bridge 弹窗读取，用原版本保存修改', async () => {
