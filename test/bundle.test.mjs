@@ -16,7 +16,8 @@ test('all bundle components are present in the published archive and phone contr
   const phone = patch.split(/^    - id: dsh-deck-phone$/m)[1]?.split(/^    - id: /m)[0]
   assert.ok(phone)
   assert.doesNotMatch(phone, /^      disabled: true$/m)
-  assert.equal(manifest.publishConfig.tag, 'bundle')
+  // 组合包直接发布到 latest：首启安装 dsh-deck-bridge@latest 才能拿到最新组件。
+  assert.equal(manifest.publishConfig?.tag ?? 'latest', 'latest')
   assert.deepEqual([...manifest.bundleDependencies].sort(), Object.keys(manifest.dependencies).sort())
   for (const name of manifest.bundleDependencies) {
     const relative = 'node_modules/' + name + '/package.json'
