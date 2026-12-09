@@ -69,7 +69,7 @@ function setup(options = {}) {
         props.anchor,
         (props.items || []).map(item => React.createElement('button', {
           type: 'button', key: item.id, 'data-item': item.id,
-          onClick: () => { props.onSelect(item); props.onClose(); },
+          onClick: () => { props.onSelect(item.id); props.onClose(); },
         }, item.label)))
       : React.createElement('span', { 'data-ui': 'grant-menu', 'data-value': props['data-value'] }, props.anchor),
     Input: (props) => React.createElement('input', {
