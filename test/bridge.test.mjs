@@ -574,7 +574,9 @@ test('手机连接行打开面板 A：只读摘要、总开关、能力组、应
     assert.ok(labels.includes(label), `面板缺少 ${label}`)
   }
   assert.equal(find(blockWith(modal, '手机控制'), ui('switch')).props['aria-checked'], true)
-  assert.equal(find(find(blockWith(modal, '能力'), rowWith('点击与输入')), ui('switch')).props['aria-checked'], false)
+  // 能力组改成三态菜单：INPUT 在 fixture 里是关闭的，触发按钮显示「拒绝」。
+  const groupTrigger = find(find(blockWith(modal, '能力'), rowWith('点击与输入')), element => element.type === 'button')
+  assert.ok(texts(groupTrigger).includes('拒绝'), texts(groupTrigger).join('|'))
   assert.ok(labels.includes('能力组关闭后，即使应用被允许也不可用。'))
   // 列表行：应用名 + 包名 + 汇总状态，不出现用户号。
   const app = find(modal, rowWith('计算器'))
@@ -590,13 +592,17 @@ test('面板写入都走原生桥：总开关、能力组、详情里的授权�
     phoneApps: () => JSON.stringify(phoneApps()),
     setPhoneControlEnabled: (on) => { calls.push(['control', on]); return true },
     setPhoneGroupEnabled: (group, on) => { calls.push(['group', group, on]); return true },
+    setPhoneGroupMode: (group, mode) => { calls.push(['groupMode', group, mode]); return true },
     setPhoneGrant: (pkg, user, group, decision) => { calls.push(['grant', pkg, user, group, decision]); return true },
     revokePhoneGrants: (pkg, user) => { calls.push(['revoke', pkg, user]); return true },
   }
   const { renderSettings } = setup({ settings: {}, bridge })
   const modal = openPhonePanel(renderSettings)
   find(blockWith(modal(), '手机控制'), ui('switch')).props.onClick()
-  find(find(blockWith(modal(), '能力'), rowWith('点击与输入')), ui('switch')).props.onClick()
+  const groupRow = find(find(blockWith(modal(), '能力'), rowWith('点击与输入')), element => element.type === 'button')
+  groupRow.props.onClick()
+  const allowItem = find(allModals(renderSettings())[0], element => element.type === 'button' && texts(element).join('') === '允许')
+  allowItem.props.onClick()
   find(modal(), rowWith('计算器')).props.onClick()
   const detail = () => allModals(renderSettings())[1]
   const decisions = []
@@ -614,7 +620,7 @@ test('面板写入都走原生桥：总开关、能力组、详情里的授权�
   button(detail(), '撤销').props.onClick()
   assert.deepEqual(calls, [
     ['control', false],
-    ['group', 'INPUT', true],
+    ['groupMode', 'INPUT', 'allow'],
     ['grant', 'com.miui.calculator', 0, 'OBSERVE', 'deny'],
     ['revoke', 'com.miui.calculator', 0],
   ])
