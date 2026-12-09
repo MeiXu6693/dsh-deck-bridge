@@ -470,17 +470,135 @@ test('下载中显示进度且控件禁用', () => {
   assert.equal(find(tree, ui('segmented')).props['data-value'], 'latest')
 })
 
-test('手机连接行只显示状态，不再跳手机助手权限页', () => {
-  for (const phone of ['未配对', '连接中', '运行中']) {
-    const { state } = setup({
-      settings: { phone },
-      bridge: { openPermissionTarget: () => { throw new Error('这一行不该跳权限页') } },
-    })
-    const row = find(render(state.registrations[0].component()), rowWith('手机连接'))
-    assert.ok(texts(row).includes(phone))
-    assert.equal(row.type, 'div')
-    assert.equal(row.props.onClick, undefined)
+const phoneGrants = (patch = {}) => ({
+  enabled: true,
+  groups: [
+    { key: 'OBSERVE', title: '观察屏幕', on: true },
+    { key: 'INPUT', title: '点击与输入', on: false },
+    { key: 'LAUNCH_APP', title: '按名字启动应用', on: false },
+    { key: 'SYSTEM_COMMAND', title: '系统操作', on: false },
+  ],
+  apps: [
+    { package: 'com.miui.calculator', user: 0, label: '计算器', grants: [
+      { key: 'OBSERVE', title: '观察屏幕', decision: 'allow' },
+      { key: 'INPUT', title: '点击与输入', decision: 'ask' },
+      { key: 'LAUNCH_APP', title: '按名字启动应用', decision: 'deny' },
+      { key: 'SYSTEM_COMMAND', title: '系统操作', decision: 'ask' },
+    ] },
+  ],
+  ...patch,
+})
+
+/** 设置页/面板里的原生分组（section > h3 + 卡片），按组标题定位。 */
+function blockWith(node, label) {
+  let hit
+  walk(node, null, (element) => {
+    if (hit !== undefined) return
+    const head = (element.children ?? [])[0]
+    if (element.type === 'section' && element.props['data-deck-group'] === ''
+      && head && head.type === 'h3' && head.props.children === label) hit = element
+  })
+  return hit
+}
+
+/** 点开「手机连接」行，返回取当前面板的函数。 */
+const openPhonePanel = (renderSettings) => {
+  const entry = find(renderSettings(), rowWith('手机连接'))
+  assert.equal(entry.type, 'button', '手机连接行整行可点')
+  entry.props.onClick()
+  return () => find(renderSettings(), ui('modal'))
+}
+
+test('手机连接行打开原生面板：总开关、能力、权限状态、应用授权', () => {
+  const { renderSettings } = setup({
+    settings: {},
+    bridge: {
+      phoneGrants: () => JSON.stringify(phoneGrants()),
+      phoneStatus: () => JSON.stringify({ rows: [
+        { key: 'accessibility', title: '无障碍', status: '已开启', on: true },
+        { key: 'battery', title: '不限制电池用量', status: '已开启', on: true },
+      ] }),
+    },
+  })
+  const modal = openPhonePanel(renderSettings)()
+  assert.ok(modal, '打开后应出现原生 Modal')
+  const labels = texts(modal)
+  for (const label of ['手机控制', '能力', '观察屏幕', '点击与输入', '应用授权', '计算器', 'com.miui.calculator', '撤销这个应用']) {
+    assert.ok(labels.includes(label), `面板缺少 ${label}`)
   }
+  // 总开关来自 phoneGrants().enabled，能力开关来自 groups[].on。
+  assert.equal(find(blockWith(modal, '手机控制'), ui('switch')).props['aria-checked'], true)
+  assert.equal(find(find(blockWith(modal, '能力'), rowWith('点击与输入')), ui('switch')).props['aria-checked'], false)
+  // 权限状态沿用 phoneStatus() 的行，「去开启」走系统页。
+  assert.equal(find(modal, rowWith('无障碍')).type, 'button')
+  // 每个应用一块：包名 + 四个能力行（SegmentedControl 反映 decision）+ 撤销按钮。
+  const app = blockWith(modal, '计算器')
+  assert.ok(app, '每个应用一块')
+  const decisions = []
+  walk(app, null, (element) => { if (ui('segmented')(element)) decisions.push(element.props['data-value']) })
+  assert.deepEqual(decisions, ['allow', 'ask', 'deny', 'ask'])
+})
+
+test('面板写入都走原生桥，成功后再读 phoneGrants', () => {
+  const calls = []
+  const bridge = {
+    phoneGrants: () => JSON.stringify(phoneGrants()),
+    phoneStatus: () => JSON.stringify({ rows: [] }),
+    setPhoneControlEnabled: (on) => { calls.push(['control', on]); return true },
+    setPhoneGroupEnabled: (group, on) => { calls.push(['group', group, on]); return true },
+    setPhoneGrant: (pkg, user, group, decision) => { calls.push(['grant', pkg, user, group, decision]); return true },
+    revokePhoneGrants: (pkg, user) => { calls.push(['revoke', pkg, user]); return true },
+  }
+  const { renderSettings } = setup({ settings: {}, bridge })
+  const modal = openPhonePanel(renderSettings)
+  find(blockWith(modal(), '手机控制'), ui('switch')).props.onClick()
+  find(find(blockWith(modal(), '能力'), rowWith('点击与输入')), ui('switch')).props.onClick()
+  const app = () => blockWith(modal(), '计算器')
+  const deny = find(find(app(), rowWith('观察屏幕')), (element) => element.type === 'button' && texts(element).includes('拒绝'))
+  deny.props.onClick()
+  button(app(), '撤销').props.onClick()
+  assert.deepEqual(calls, [
+    ['control', false],
+    ['group', 'INPUT', true],
+    ['grant', 'com.miui.calculator', 0, 'OBSERVE', 'deny'],
+    ['revoke', 'com.miui.calculator', 0],
+  ])
+})
+
+test('写入失败就地提示，不弹 alert', () => {
+  const { renderSettings } = setup({
+    settings: {},
+    bridge: {
+      phoneGrants: () => JSON.stringify(phoneGrants()),
+      phoneStatus: () => JSON.stringify({ rows: [] }),
+      setPhoneControlEnabled: () => false,
+    },
+  })
+  const modal = openPhonePanel(renderSettings)
+  find(blockWith(modal(), '手机控制'), ui('switch')).props.onClick()
+  assert.ok(find(modal(), (element) => element.props.role === 'status'
+    && texts(element).some(text => text.includes('没有写入成功'))), '失败要有就地提示')
+})
+
+test('没有应用时给一行空态说明', () => {
+  const { renderSettings } = setup({
+    settings: {},
+    bridge: {
+      phoneGrants: () => JSON.stringify(phoneGrants({ apps: [] })),
+      phoneStatus: () => JSON.stringify({ rows: [] }),
+    },
+  })
+  const modal = openPhonePanel(renderSettings)()
+  assert.ok(texts(modal).includes('还没有使用手机控制的应用'))
+})
+
+test('旧版 APK 没有 phoneGrants 时面板说明不支持，而不是留空壳', () => {
+  const { renderSettings } = setup({ settings: {}, bridge: { phoneStatus: () => JSON.stringify({ rows: [] }) } })
+  const modal = openPhonePanel(renderSettings)()
+  const labels = texts(modal)
+  assert.ok(labels.includes('当前 Deck 客户端不支持应用授权'))
+  assert.ok(labels.includes('当前 Deck 客户端不支持能力授权'))
+  assert.equal(find(blockWith(modal, '手机控制'), ui('switch')).props['aria-checked'], false)
 })
 
 test('手机权限行优先读原生 phoneStatus()，按 key 分成原生分组', () => {
