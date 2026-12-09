@@ -10,7 +10,7 @@ const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 
 function setup(options = {}) {
-  const state = { registrations: [], elements: [], calls: [], requires: [], effects: [] }
+  const state = { registrations: [], elements: [], calls: [], requires: [], effects: [], listeners: {} }
   const hooks = []
   let hook = 0
   const React = {
@@ -64,6 +64,10 @@ function setup(options = {}) {
       onClick: () => { if (!props.disabled && option.value !== props.value) props.onChange(option.value); },
     }, option.label))),
     Tag: (props) => React.createElement('span', { 'data-ui': 'tag', 'data-tone': props.tone || 'outline' }, props.children),
+    Input: (props) => React.createElement('input', {
+      'data-ui': 'input', type: props.type, value: props.value, placeholder: props.placeholder,
+      'aria-label': props['aria-label'], onChange: props.onChange,
+    }),
     DisclosureRow: (props) => React.createElement('div', {
       'data-ui': 'disclosure-row', 'data-title': props.title, 'data-running': props.running === true ? '' : undefined,
     },
@@ -81,8 +85,17 @@ function setup(options = {}) {
     __ModuleLoader__: { load(module) { state.factory = module.factory } },
     console: { log() {}, warn() {} },
     location: { reload() { state.reloaded = true } },
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(type, listener) {
+      if (typeof listener !== 'function') return
+      const list = state.listeners[type] || (state.listeners[type] = [])
+      list.push(listener)
+    },
+    removeEventListener(type, listener) {
+      const list = state.listeners[type]
+      if (!list) return
+      const index = list.indexOf(listener)
+      if (index >= 0) list.splice(index, 1)
+    },
     setTimeout: options.setTimeout ?? setTimeout,
     clearTimeout: options.clearTimeout ?? clearTimeout,
     setInterval: options.setInterval ?? (() => 0),
@@ -231,17 +244,19 @@ const permissionGroups = [
   ] },
 ]
 
-test('设置内容从连接分组开始，侧栏保留 Deck 设置名称', () => {
+test('设置内容按 v4 的五个分区排列，侧栏保留 Deck 设置名称', () => {
   const { state } = setup({ settings: { host: { alive: true }, permissionGroups } })
   const tree = render(state.registrations[0].component())
   const labels = texts(tree)
   assert.equal(tree.children[0].children[0].type, 'h3')
   assert.equal(labels.includes('Deck 设置'), false)
-  assert.equal(labels.includes('本机权限、连接状态与 Deck 能力'), false)
-  for (const label of ['连接', '通知与后台任务', '手机预览与操控', '按需权限', '能力', '诊断与关于']) {
+  for (const label of ['连接', '通知与后台任务', '手机预览与操控', '能力', '诊断与关于']) {
     assert.ok(labels.includes(label), `缺少 ${label}`)
   }
-  assert.equal(labels.includes('版本通道'), false)
+  // v4 去重：按需权限不再单独成组，主页面只留与连接/预览相关的行。
+  assert.equal(labels.includes('按需权限'), false)
+  assert.equal(labels.includes('麦克风'), false)
+  assert.equal(labels.includes('自动归档会话'), false)
   assert.ok(labels.includes('运行中'), 'host.alive 应显示运行中')
   assert.equal(labels.includes('任务面板'), false, '任务面板入口应已移除')
   assert.equal(source.includes("'openJobs'"), false, '不该再调用快捷面板')
@@ -277,59 +292,64 @@ test('连接行用文案表达状态，不再给每行画状态点', () => {
   assert.ok(texts(row).includes('运行中'), '状态用文案')
 })
 
-test('在 DSH 设置直接显示原生权限清单，整行可点', () => {
+test('主页权限行整行可点并走 openPermissionTarget，手机助手只读', () => {
   const opened = []
+  const rows = [
+    { key: 'notifications', title: '通知', status: '已开启', on: true },
+    { key: 'battery', title: '不限制电池用量', status: '去开启', on: false },
+    { key: 'overlay', title: '悬浮窗', status: '去开启', on: false },
+    { key: 'accessibility', title: '无障碍', status: '已开启', on: true },
+    { key: 'phoneHelper', title: '手机助手', status: '未连接', on: false },
+  ]
   const { state } = setup({
-    settings: { permissionGroups },
+    settings: {},
     bridge: {
+      phoneStatus: () => JSON.stringify({ rows }),
       openPermissionTarget: (key) => { opened.push(key); return true },
     },
   })
   const tree = render(state.registrations[0].component())
-  // overlay 行走自己的悬浮窗弹窗，phoneHelper 没有可跳的系统页。
-  const permissions = permissionGroups.flatMap(group => group.rows)
-    .filter(row => row.key !== 'overlay' && row.key !== 'phoneHelper')
-  for (const permission of permissions) {
-    const row = find(tree, rowWith(permission.title))
-    assert.ok(row, `缺少 ${permission.title}`)
-    assert.equal(row.type, 'button', '权限行整行可点')
-    assert.ok(texts(row).includes(permission.status))
+  const clickable = [['通知', 'notifications'], ['不限制电池用量', 'battery'], ['无障碍', 'accessibility']]
+  for (const [label, key] of clickable) {
+    const row = find(tree, rowWith(label))
+    assert.ok(row, `缺少 ${label}`)
+    assert.equal(row.type, 'button', `${label} 整行可点`)
+    assert.ok(texts(row).includes(rows.find(item => item.key === key).status), '状态用文案')
     row.props.onClick()
   }
-  assert.deepEqual(opened, permissions.map(permission => permission.key))
+  assert.deepEqual(opened, ['notifications', 'battery', 'accessibility'])
+  // 悬浮窗行走面板 B，不直接跳系统页；手机助手只读，说明就地展开。
+  assert.equal(find(tree, rowWith('悬浮窗设置')).type, 'button')
   const helper = find(tree, rowWith('手机助手'))
-  assert.equal(helper.type, 'div', '手机助手行不跳转（原生返回 false）')
-  assert.ok(texts(helper).some(text => text.includes('无障碍') && text.includes('Shizuku')), '助手说明就地展开')
+  assert.equal(helper.type, 'div')
+  assert.ok(texts(helper).some(text => text.includes('无障碍') && text.includes('Shizuku')))
   assert.equal(find(tree, rowWith('权限设置')), undefined)
 })
 
-test('悬浮窗设置集中四项，沿用自动消失值并保留系统权限入口', () => {
+test('悬浮窗面板三个开关 + 悬浮窗权限行，写入成功后才更新', () => {
   const calls = []
   const { renderSettings } = setup({
-    settings: { permissionGroups, floatingVisible: true, previewVisible: true, previewOutside: true, previewAutoHide: true },
+    settings: { floatingVisible: true, previewVisible: true, previewAutoHide: true },
     bridge: {
       setFloatingPreference(key, value) { calls.push([key, value]); return true },
       setPreviewAutoHide(value) { calls.push(['previewAutoHide', value]) },
-      openPermissionTarget(key) { calls.push(key); return true },
+      openPermissionTarget(key) { calls.push([key]); return true },
     },
   })
-  assert.equal(find(renderSettings(), rowWith('小窗自动消失')), undefined)
-  assert.equal(find(renderSettings(), rowWith('副屏自动消失')), undefined)
   find(renderSettings(), rowWith('悬浮窗设置')).props.onClick()
   const modal = () => find(renderSettings(), ui('modal'))
-  const labels = ['悬浮窗是否显示', '副屏是否显示', 'APP外副屏是否显示', '副屏自动消失']
-  assert.deepEqual(texts(modal()).filter(text => labels.includes(text)), labels)
-  for (const title of labels) {
+  const titles = ['悬浮胶囊', '副屏预览', '自动隐藏']
+  for (const title of titles) {
     const toggle = () => find(find(modal(), rowWith(title)), ui('switch'))
     assert.equal(toggle().props['aria-checked'], true)
     toggle().props.onClick()
     assert.equal(toggle().props['aria-checked'], false)
   }
-  button(modal(), '系统悬浮窗权限').props.onClick()
-  assert.deepEqual(calls, [['floatingVisible', false], ['previewVisible', false], ['previewOutside', false], ['previewAutoHide', false], 'overlay'])
+  find(modal(), rowWith('悬浮窗权限')).props.onClick()
+  assert.deepEqual(calls, [['floatingVisible', false], ['previewVisible', false], ['previewAutoHide', false], ['overlay']])
 })
 
-test('音量键熄屏读取原生开关，原生确认写入后才更新', () => {
+test('音量键熄屏读取原生开关，写入成功后才更新', () => {
   const calls = []
   const { renderSettings } = setup({
     settings: { volumeKeyDarkScreen: false },
@@ -346,18 +366,18 @@ test('音量键熄屏读取原生开关，原生确认写入后才更新', () =>
   const toggle = () => find(find(renderSettings(), ui('modal')), ui('switch'))
   assert.equal(toggle().props['aria-checked'], false)
   toggle().props.onClick()
-  assert.equal(toggle().props['aria-checked'], false)
+  assert.equal(toggle().props['aria-checked'], false, '桥返回 false 时不改本地状态')
   toggle().props.onClick()
   assert.equal(toggle().props['aria-checked'], true)
-  toggle().props.onClick()
-  assert.equal(toggle().props['aria-checked'], false)
-  assert.deepEqual(calls, [true, true, false])
-
+  assert.deepEqual(calls, [true, true])
+  // 旧 APK 没有这个字段：入口还在，但说明要升级。
   const older = setup({ settings: {} })
-  assert.equal(find(older.renderSettings(), rowWith('音量键熄屏')), undefined)
+  const oldEntry = find(older.renderSettings(), rowWith('音量键熄屏'))
+  assert.ok(oldEntry, '旧 APK 仍显示入口')
+  assert.ok(texts(oldEntry).some(text => text.includes('请更新 Deck 客户端')), '说明要升级')
 })
 
-test('音量键方案可在熄屏与遮罩间来回切换', () => {
+test('音量键方案可在物理熄屏与透明遮罩间切换', () => {
   const calls = []
   const { renderSettings } = setup({
     settings: { volumeKeyDarkScreen: true, darkScreenMode: 'ScreenOff' },
@@ -365,8 +385,7 @@ test('音量键方案可在熄屏与遮罩间来回切换', () => {
   })
   find(renderSettings(), rowWith('音量键熄屏')).props.onClick()
   const modal = () => find(renderSettings(), ui('modal'))
-  assert.ok(find(modal(), ui('switch')))
-  const mode = () => find(find(modal(), rowWith('音量键方案')), ui('segmented'))
+  const mode = () => find(find(modal(), rowWith('熄屏方案')), ui('segmented'))
   for (const value of ['Overlay', 'ScreenOff']) {
     find(mode(), element => element.props['data-option'] === value).props.onClick()
     assert.equal(mode().props['data-value'], value)
@@ -489,6 +508,22 @@ const phoneGrants = (patch = {}) => ({
   ...patch,
 })
 
+
+
+/** phoneApps() 的一页：列表用 allowed/denied 汇总，不出现用户号。 */
+const phoneApps = (patch = {}) => ({
+  needsPermission: false,
+  total: 1,
+  apps: [
+    { package: 'com.miui.calculator', label: '计算器', allowed: 1, denied: 1, changedAt: 3 },
+  ],
+  ...patch,
+})
+const allModals = (node) => {
+  const out = []
+  walk(node, null, element => { if (element.props['data-ui'] === 'modal') out.push(element) })
+  return out
+}
 /** 设置页/面板里的原生分组（section > h3 + 卡片），按组标题定位。 */
 function blockWith(node, label) {
   let hit
@@ -509,41 +544,42 @@ const openPhonePanel = (renderSettings) => {
   return () => find(renderSettings(), ui('modal'))
 }
 
-test('手机连接行打开原生面板：总开关、能力、权限状态、应用授权', () => {
+test('手机连接行打开面板 A：只读摘要、总开关、能力组、应用授权列表', () => {
   const { renderSettings } = setup({
     settings: {},
     bridge: {
       phoneGrants: () => JSON.stringify(phoneGrants()),
       phoneStatus: () => JSON.stringify({ rows: [
         { key: 'accessibility', title: '无障碍', status: '已开启', on: true },
-        { key: 'battery', title: '不限制电池用量', status: '已开启', on: true },
+        { key: 'phoneHelper', title: '手机助手', status: '已连接', on: true },
       ] }),
+      phoneApps: () => JSON.stringify(phoneApps()),
     },
   })
   const modal = openPhonePanel(renderSettings)()
   assert.ok(modal, '打开后应出现原生 Modal')
   const labels = texts(modal)
-  for (const label of ['手机控制', '能力', '观察屏幕', '点击与输入', '应用授权', '计算器', 'com.miui.calculator', '撤销这个应用']) {
+  // 顶上一行只读摘要，面板里不再重复通知/电池/无障碍这些行。
+  assert.ok(labels.includes('无障碍已开启 · 手机助手已连接'), `摘要：${labels.join('|')}`)
+  assert.equal(find(modal, rowWith('通知')), undefined, '面板里不重复通知行')
+  for (const label of ['手机控制', '观察屏幕', '点击与输入', '应用授权', '计算器', 'com.miui.calculator']) {
     assert.ok(labels.includes(label), `面板缺少 ${label}`)
   }
-  // 总开关来自 phoneGrants().enabled，能力开关来自 groups[].on。
   assert.equal(find(blockWith(modal, '手机控制'), ui('switch')).props['aria-checked'], true)
   assert.equal(find(find(blockWith(modal, '能力'), rowWith('点击与输入')), ui('switch')).props['aria-checked'], false)
-  // 权限状态沿用 phoneStatus() 的行，「去开启」走系统页。
-  assert.equal(find(modal, rowWith('无障碍')).type, 'button')
-  // 每个应用一块：包名 + 四个能力行（SegmentedControl 反映 decision）+ 撤销按钮。
-  const app = blockWith(modal, '计算器')
-  assert.ok(app, '每个应用一块')
-  const decisions = []
-  walk(app, null, (element) => { if (ui('segmented')(element)) decisions.push(element.props['data-value']) })
-  assert.deepEqual(decisions, ['allow', 'ask', 'deny', 'ask'])
+  assert.ok(labels.includes('能力组关闭后，即使应用被允许也不可用。'))
+  // 列表行：应用名 + 包名 + 汇总状态，不出现用户号。
+  const app = find(modal, rowWith('计算器'))
+  assert.ok(texts(app).includes('已允许 1 项'))
+  assert.equal(labels.some(text => /用户\s*0/.test(text)), false)
 })
 
-test('面板写入都走原生桥，成功后再读 phoneGrants', () => {
+test('面板写入都走原生桥：总开关、能力组、详情里的授权与撤销', () => {
   const calls = []
   const bridge = {
     phoneGrants: () => JSON.stringify(phoneGrants()),
     phoneStatus: () => JSON.stringify({ rows: [] }),
+    phoneApps: () => JSON.stringify(phoneApps()),
     setPhoneControlEnabled: (on) => { calls.push(['control', on]); return true },
     setPhoneGroupEnabled: (group, on) => { calls.push(['group', group, on]); return true },
     setPhoneGrant: (pkg, user, group, decision) => { calls.push(['grant', pkg, user, group, decision]); return true },
@@ -553,10 +589,14 @@ test('面板写入都走原生桥，成功后再读 phoneGrants', () => {
   const modal = openPhonePanel(renderSettings)
   find(blockWith(modal(), '手机控制'), ui('switch')).props.onClick()
   find(find(blockWith(modal(), '能力'), rowWith('点击与输入')), ui('switch')).props.onClick()
-  const app = () => blockWith(modal(), '计算器')
-  const deny = find(find(app(), rowWith('观察屏幕')), (element) => element.type === 'button' && texts(element).includes('拒绝'))
+  find(modal(), rowWith('计算器')).props.onClick()
+  const detail = () => allModals(renderSettings())[1]
+  const decisions = []
+  walk(detail(), null, element => { if (ui('segmented')(element)) decisions.push(element.props['data-value']) })
+  assert.deepEqual(decisions, ['allow', 'ask', 'deny', 'ask'])
+  const deny = find(find(detail(), rowWith('观察屏幕')), element => element.type === 'button' && texts(element).includes('拒绝'))
   deny.props.onClick()
-  button(app(), '撤销').props.onClick()
+  button(detail(), '撤销').props.onClick()
   assert.deepEqual(calls, [
     ['control', false],
     ['group', 'INPUT', true],
@@ -571,12 +611,13 @@ test('写入失败就地提示，不弹 alert', () => {
     bridge: {
       phoneGrants: () => JSON.stringify(phoneGrants()),
       phoneStatus: () => JSON.stringify({ rows: [] }),
+      phoneApps: () => JSON.stringify(phoneApps()),
       setPhoneControlEnabled: () => false,
     },
   })
   const modal = openPhonePanel(renderSettings)
   find(blockWith(modal(), '手机控制'), ui('switch')).props.onClick()
-  assert.ok(find(modal(), (element) => element.props.role === 'status'
+  assert.ok(find(modal(), element => element.props.role === 'status'
     && texts(element).some(text => text.includes('没有写入成功'))), '失败要有就地提示')
 })
 
@@ -586,22 +627,23 @@ test('没有应用时给一行空态说明', () => {
     bridge: {
       phoneGrants: () => JSON.stringify(phoneGrants({ apps: [] })),
       phoneStatus: () => JSON.stringify({ rows: [] }),
+      phoneApps: () => JSON.stringify({ needsPermission: false, total: 0, apps: [] }),
     },
   })
   const modal = openPhonePanel(renderSettings)()
-  assert.ok(texts(modal).includes('还没有使用手机控制的应用'))
+  assert.ok(texts(modal).includes('还没有应用申请过手机控制授权'))
 })
 
-test('旧版 APK 没有 phoneGrants 时面板说明不支持，而不是留空壳', () => {
+test('旧版 APK 没有 phoneGrants/phoneApps 时面板说明不支持，而不是留空壳', () => {
   const { renderSettings } = setup({ settings: {}, bridge: { phoneStatus: () => JSON.stringify({ rows: [] }) } })
   const modal = openPhonePanel(renderSettings)()
   const labels = texts(modal)
-  assert.ok(labels.includes('当前 Deck 客户端不支持应用授权'))
   assert.ok(labels.includes('当前 Deck 客户端不支持能力授权'))
+  assert.ok(find(modal, element => texts(element).some(text => text.includes('没有应用列表接口'))), '旧 APK 说明没有列表接口')
   assert.equal(find(blockWith(modal, '手机控制'), ui('switch')).props['aria-checked'], false)
 })
 
-test('手机权限行优先读原生 phoneStatus()，按 key 分成原生分组', () => {
+test('主页按 key 取 phoneStatus() 状态；按需权限只在应用列表里出现', () => {
   const rows = [
     { key: 'notifications', title: '通知', status: '已开启', on: true },
     { key: 'battery', title: '不限制电池用量', status: '去开启', on: false },
@@ -613,16 +655,161 @@ test('手机权限行优先读原生 phoneStatus()，按 key 分成原生分组'
   const { state } = setup({ settings: {}, bridge: { phoneStatus: () => JSON.stringify({ rows }) } })
   const tree = render(state.registrations[0].component())
   const labels = texts(tree)
-  for (const item of rows.filter(row => row.key !== 'overlay')) assert.ok(labels.includes(item.title), `缺少 ${item.title}`)
-  // overlay 行本身就是打开悬浮窗设置的那一行。
-  assert.ok(labels.includes('悬浮窗设置'))
-  assert.ok(labels.includes('通知与后台任务') && labels.includes('按需权限'), '按 key 分成原生分组')
-  const camera = find(tree, rowWith('相机'))
-  assert.equal(camera.type, 'button', '有系统页的权限行可点')
-  assert.equal(find(tree, rowWith('应用列表')).type, 'button', 'installedApps 也要显示')
-  assert.equal(find(tree, rowWith('手机助手')).type, 'div', '手机助手行不跳转')
+  for (const label of ['通知', '不限制电池用量', '无障碍', '手机助手', '悬浮窗设置']) {
+    assert.ok(labels.includes(label), `缺少 ${label}`)
+  }
+  assert.equal(find(tree, rowWith('悬浮窗设置')).type, 'button', 'overlay 行打开面板 B')
+  assert.equal(find(tree, rowWith('悬浮窗设置')).children[1] !== undefined, true)
+  // 按需权限（相机/应用列表）不在主页，避免重复入口。
+  assert.equal(labels.includes('相机'), false)
+  assert.equal(labels.includes('应用列表'), false)
+  assert.equal(labels.includes('按需权限'), false)
 })
 
+test('应用列表用 phoneApps 分页：默认 50，滚到底加载下一页并追加', () => {
+  const calls = []
+  const pages = [
+    { needsPermission: false, total: 3, apps: [
+      { package: 'com.a', label: 'A', allowed: 0, denied: 0 },
+      { package: 'com.b', label: 'B', allowed: 2, denied: 0 },
+    ] },
+    { needsPermission: false, total: 3, apps: [{ package: 'com.c', label: 'C', allowed: 0, denied: 1 }] },
+  ]
+  const { renderSettings } = setup({
+    settings: {},
+    bridge: {
+      phoneGrants: () => JSON.stringify(phoneGrants()),
+      phoneStatus: () => JSON.stringify({ rows: [] }),
+      phoneApps: (query, offset, limit) => {
+        calls.push([query, offset, limit])
+        return JSON.stringify(pages[calls.length - 1] || { needsPermission: false, total: 3, apps: [] })
+      },
+    },
+  })
+  const modal = openPhonePanel(renderSettings)
+  assert.deepEqual(calls, [['', 0, 50]])
+  assert.ok(find(modal(), rowWith('A')) && find(modal(), rowWith('B')))
+  const list = find(renderSettings(), element => element.props['data-deck-phone-panel'] !== undefined)
+  list.props.onScroll({ currentTarget: { scrollTop: 500, clientHeight: 400, scrollHeight: 880 } })
+  assert.deepEqual(calls[1], ['', 2, 50])
+  const after = modal()
+  assert.ok(find(after, rowWith('A')) && find(after, rowWith('C')), '第二页追加而不是替换')
+})
+
+test('没有「已安装应用信息」权限时只给一行提示，去开启走系统页', () => {
+  const opened = []
+  const { renderSettings } = setup({
+    settings: {},
+    bridge: {
+      phoneGrants: () => JSON.stringify(phoneGrants()),
+      phoneStatus: () => JSON.stringify({ rows: [] }),
+      phoneApps: () => JSON.stringify({ needsPermission: true, total: 0, apps: [] }),
+      openPermissionTarget: (key) => { opened.push(key); return true },
+    },
+  })
+  const modal = openPhonePanel(renderSettings)()
+  assert.ok(texts(modal).includes('需要「已安装应用信息」权限才能列出应用'))
+  button(modal, '去开启').props.onClick()
+  assert.deepEqual(opened, ['installedApps'])
+})
+
+
+test('授予「已安装应用信息」后，权限变化事件让列表自动重载', () => {
+  const calls = []
+  let allowed = true
+  const { state, renderSettings } = setup({
+    settings: {},
+    effects: true,
+    bridge: {
+      phoneGrants: () => JSON.stringify(phoneGrants()),
+      phoneStatus: () => JSON.stringify({ rows: [] }),
+      phoneApps: (query, offset, limit) => {
+        calls.push([query, offset, limit])
+        return JSON.stringify(allowed
+          ? { needsPermission: false, total: 1, apps: [{ package: 'com.b', label: 'B', allowed: 0, denied: 0 }] }
+          : { needsPermission: true, total: 0, apps: [] })
+      },
+    },
+  })
+  const modal = openPhonePanel(renderSettings)
+  modal()
+  const listeners = state.listeners['deck-permissions-changed'] || []
+  assert.ok(listeners.length >= 1, '面板开着时要监听权限变化')
+  const before = calls.length
+  listeners.forEach(listener => listener())
+  assert.ok(calls.length > before, '事件后要重新拉列表')
+  const after = modal()
+  assert.ok(find(after, rowWith('B')), '重载后出现应用列表')
+})
+
+test('搜索框零样式，200ms 防抖后按 query 重查首页', () => {
+  const calls = []
+  const timers = []
+  const { renderSettings } = setup({
+    settings: {},
+    setTimeout: (fn) => { timers.push(fn); return timers.length },
+    bridge: {
+      phoneGrants: () => JSON.stringify(phoneGrants()),
+      phoneStatus: () => JSON.stringify({ rows: [] }),
+      phoneApps: (query, offset, limit) => { calls.push([query, offset, limit]); return JSON.stringify(phoneApps()) },
+    },
+  })
+  const modal = openPhonePanel(renderSettings)
+  const input = find(modal(), ui('input'))
+  assert.ok(input, '搜索框用原生 Input')
+  assert.equal(input.props.placeholder, '搜索应用')
+  input.props.onChange({ target: { value: 'calc' } })
+  assert.equal(calls.length, 1, '防抖期间不查')
+  timers[timers.length - 1]()
+  assert.deepEqual(calls[1], ['calc', 0, 50])
+})
+
+test('应用详情：标题=应用名、副标题=包名，改完刷新列表', () => {
+  const calls = []
+  const listPages = [
+    { needsPermission: false, total: 1, apps: [{ package: 'com.b', label: 'B', allowed: 0, denied: 0 }] },
+    { needsPermission: false, total: 1, apps: [{ package: 'com.b', label: 'B', allowed: 1, denied: 0 }] },
+  ]
+  const { renderSettings } = setup({
+    settings: {},
+    bridge: {
+      phoneGrants: () => JSON.stringify(phoneGrants({ apps: [{ package: 'com.b', user: 0, label: 'B', grants: [] }] })),
+      phoneStatus: () => JSON.stringify({ rows: [] }),
+      phoneApps: () => JSON.stringify(listPages[Math.min(calls.length, 1)]),
+      setPhoneGrant: (pkg, user, group, decision) => { calls.push(['grant', pkg, user, group, decision]); return true },
+    },
+  })
+  const modal = openPhonePanel(renderSettings)
+  find(modal(), rowWith('B')).props.onClick()
+  const detail = () => allModals(renderSettings())[1]
+  assert.equal(detail().children[0], 'B')
+  assert.equal(detail().children[1], 'com.b', '副标题是包名，没有用户号')
+  const deny = find(find(detail(), rowWith('观察屏幕')), element => element.type === 'button' && texts(element).includes('拒绝'))
+  deny.props.onClick()
+  assert.deepEqual(calls[0], ['grant', 'com.b', 0, 'OBSERVE', 'deny'])
+  assert.ok(find(allModals(renderSettings())[0], rowWith('B')), '改完列表刷新')
+})
+
+test('全部撤销逐个调 revokePhoneGrants，未授权应用不重复撤销', () => {
+  const calls = []
+  const apps = [
+    { package: 'com.a', label: 'A', allowed: 1, denied: 0 },
+    { package: 'com.b', label: 'B', allowed: 0, denied: 0 },
+    { package: 'com.c', label: 'C', allowed: 0, denied: 1 },
+  ]
+  const { renderSettings } = setup({
+    settings: {},
+    bridge: {
+      phoneGrants: () => JSON.stringify(phoneGrants()),
+      phoneStatus: () => JSON.stringify({ rows: [] }),
+      phoneApps: () => JSON.stringify({ needsPermission: false, total: 3, apps }),
+      revokePhoneGrants: (pkg) => { calls.push(pkg); return true },
+    },
+  })
+  const modal = openPhonePanel(renderSettings)()
+  button(modal, '全部撤销').props.onClick()
+  assert.deepEqual(calls, ['com.a', 'com.c'])
+})
 test('配置文件通过 Bridge 弹窗读取，用原版本保存修改', async () => {
   const requests = []
   const listeners = new Set()
