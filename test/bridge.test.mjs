@@ -64,6 +64,14 @@ function setup(options = {}) {
       onClick: () => { if (!props.disabled && option.value !== props.value) props.onChange(option.value); },
     }, option.label))),
     Tag: (props) => React.createElement('span', { 'data-ui': 'tag', 'data-tone': props.tone || 'outline' }, props.children),
+    Menu: (props) => props.open
+      ? React.createElement('div', { 'data-ui': 'menu', 'data-value': props['data-value'] },
+        props.anchor,
+        (props.items || []).map(item => React.createElement('button', {
+          type: 'button', key: item.id, 'data-item': item.id,
+          onClick: () => { props.onSelect(item); props.onClose(); },
+        }, item.label)))
+      : React.createElement('span', { 'data-ui': 'grant-menu', 'data-value': props['data-value'] }, props.anchor),
     Input: (props) => React.createElement('input', {
       'data-ui': 'input', type: props.type, value: props.value, placeholder: props.placeholder,
       'aria-label': props['aria-label'], onChange: props.onChange,
@@ -592,10 +600,17 @@ test('面板写入都走原生桥：总开关、能力组、详情里的授权�
   find(modal(), rowWith('计算器')).props.onClick()
   const detail = () => allModals(renderSettings())[1]
   const decisions = []
-  walk(detail(), null, element => { if (ui('segmented')(element)) decisions.push(element.props['data-value']) })
+  const grantRowLabels = ['观察屏幕', '点击与输入', '按名字启动应用', '系统操作']
+  grantRowLabels.forEach(label => {
+    const trigger = find(find(detail(), rowWith(label)), element => element.type === 'button')
+    const text = texts(trigger).join('')
+    decisions.push(text.includes('允许') && !text.includes('每次') ? 'allow' : (text.includes('拒绝') ? 'deny' : 'ask'))
+  })
   assert.deepEqual(decisions, ['allow', 'ask', 'deny', 'ask'])
-  const deny = find(find(detail(), rowWith('观察屏幕')), element => element.type === 'button' && texts(element).includes('拒绝'))
-  deny.props.onClick()
+  const observeRow = find(detail(), rowWith('观察屏幕'))
+  find(observeRow, element => element.type === 'button').props.onClick()
+  const denyItem = find(allModals(renderSettings())[1], element => element.type === 'button' && texts(element).includes('拒绝'))
+  denyItem.props.onClick()
   button(detail(), '撤销').props.onClick()
   assert.deepEqual(calls, [
     ['control', false],
@@ -689,8 +704,8 @@ test('应用列表用 phoneApps 分页：默认 50，滚到底加载下一页并
   const modal = openPhonePanel(renderSettings)
   assert.deepEqual(calls, [['', 0, 50]])
   assert.ok(find(modal(), rowWith('A')) && find(modal(), rowWith('B')))
-  const list = find(renderSettings(), element => element.props['data-deck-phone-panel'] !== undefined)
-  list.props.onScroll({ currentTarget: { scrollTop: 500, clientHeight: 400, scrollHeight: 880 } })
+  const more = find(modal(), rowWith('加载更多'))
+  more.props.onClick()
   assert.deepEqual(calls[1], ['', 2, 50])
   const after = modal()
   assert.ok(find(after, rowWith('A')) && find(after, rowWith('C')), '第二页追加而不是替换')
@@ -784,7 +799,10 @@ test('应用详情：标题=应用名、副标题=包名，改完刷新列表', 
   const detail = () => allModals(renderSettings())[1]
   assert.equal(detail().children[0], 'B')
   assert.equal(detail().children[1], 'com.b', '副标题是包名，没有用户号')
-  const deny = find(find(detail(), rowWith('观察屏幕')), element => element.type === 'button' && texts(element).includes('拒绝'))
+  const observe = find(detail(), rowWith('观察屏幕'))
+  const trigger = find(observe, element => element.type === 'button')
+  trigger.props.onClick()
+  const deny = find(allModals(renderSettings())[1], element => element.type === 'button' && texts(element).includes('拒绝'))
   deny.props.onClick()
   assert.deepEqual(calls[0], ['grant', 'com.b', 0, 'OBSERVE', 'deny'])
   assert.ok(find(allModals(renderSettings())[0], rowWith('B')), '改完列表刷新')
