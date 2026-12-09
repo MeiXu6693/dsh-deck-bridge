@@ -1,5 +1,7 @@
 // dsh-deck-bridge 的单测：Deck 设置、原生权限调用和运行时通道切换。
 //   npm test
+// 界面全部由 DSH 原生 primitives 组合（DisclosureRow/Tag/Button/Switch/SegmentedControl/
+// StateDot/ImagePreview/Modal），所以替身只比对原生契约，不再比对自建样式。
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
@@ -8,10 +10,9 @@ const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 
 function setup(options = {}) {
-  const state = { registrations: [], elements: [], calls: [], requires: [] }
+  const state = { registrations: [], elements: [], calls: [], requires: [], effects: [] }
   const hooks = []
   let hook = 0
-  let mountedDocument = false
   const React = {
     Fragment: 'fragment',
     createElement(type, props, ...children) {
@@ -21,24 +22,33 @@ function setup(options = {}) {
       state.elements.push(element)
       return element
     },
+    useRef(initial) {
+      const index = hook++
+      if (index === hooks.length) hooks.push({ current: initial })
+      return hooks[index]
+    },
     useState(initial) {
       const index = hook++
       if (index === hooks.length) hooks.push(typeof initial === 'function' ? initial() : initial)
       return [hooks[index], (next) => { hooks[index] = next }]
     },
     useEffect(effect) {
-      if (options.documentBridge && !mountedDocument) {
-        mountedDocument = true
-        effect()
+      // 默认不执行副作用（避免真定时器）；需要验证副作用时显式开 effects。
+      if (options.effects === true || options.documentBridge !== undefined) {
+        const cleanup = effect()
+        if (typeof cleanup === 'function') state.effects.push(cleanup)
       }
     },
   }
   // 原生组件库的替身：形状与真实 primitives 一致，只记录收到的 props。
   const primitives = {
     Button: (props) => React.createElement('button', {
-      type: 'button', 'data-ui': 'button', variant: props.variant, size: props.size, disabled: props.disabled, onClick: props.onClick,
+      type: 'button', 'data-ui': 'button', variant: props.variant, size: props.size,
+      disabled: props.disabled, onClick: props.onClick,
     }, props.children),
-    Modal: (props) => props.open ? React.createElement('div', { 'data-ui': 'modal', onClose: props.onClose, description: props.description }, props.title, props.children, props.footer) : null,
+    Modal: (props) => props.open ? React.createElement('div', {
+      'data-ui': 'modal', onClose: props.onClose, description: props.description,
+    }, props.title, props.description, props.children, props.footer) : null,
     Switch: (props) => React.createElement('button', {
       type: 'button', 'data-ui': 'switch', role: 'switch', 'aria-checked': props.checked,
       'aria-label': props.label, onClick: () => { props.onChange(!props.checked); },
@@ -53,17 +63,32 @@ function setup(options = {}) {
       'aria-checked': option.value === props.value,
       onClick: () => { if (!props.disabled && option.value !== props.value) props.onChange(option.value); },
     }, option.label))),
-    IconChevronRightOutlineRegular: () => React.createElement('span', { 'data-ui': 'chevron', 'aria-hidden': 'true' }),
+    Tag: (props) => React.createElement('span', { 'data-ui': 'tag', 'data-tone': props.tone || 'outline' }, props.children),
+    DisclosureRow: (props) => React.createElement('div', {
+      'data-ui': 'disclosure-row', 'data-title': props.title, 'data-running': props.running === true ? '' : undefined,
+    },
+      props.icon,
+      React.createElement('span', { 'data-ui': 'disclosure-title' }, props.title),
+      props.collapsedContent,
+      props.headerAccessory,
+      props.open ? props.children : null),
+    ImageLightbox: (props) => React.createElement('div', {
+      'data-ui': 'lightbox', src: props.src, alt: props.alt, onClose: props.onClose,
+      labels: props.labels,
+    }),
   }
   const window = {
     __ModuleLoader__: { load(module) { state.factory = module.factory } },
-    console: { error() {} },
+    console: { log() {}, warn() {} },
     location: { reload() { state.reloaded = true } },
     addEventListener() {},
-    setTimeout: options.setTimeout ?? setTimeout, clearTimeout,
+    removeEventListener() {},
+    setTimeout: options.setTimeout ?? setTimeout,
+    clearTimeout: options.clearTimeout ?? clearTimeout,
+    setInterval: options.setInterval ?? (() => 0),
+    clearInterval: options.clearInterval ?? (() => {}),
     DeckSettingsDocumentBridge: options.documentBridge,
     DeckPhoneHandoffBridge: options.handoffBridge,
-    removeEventListener() {},
   }
   if (options.settings !== undefined || options.bridge) {
     window.DeckShellBridge = {
@@ -79,7 +104,11 @@ function setup(options = {}) {
       if (name === '@deepseek-ai/dsh-client-ui-primitives') return primitives
       throw new Error('unknown module ' + name)
     },
-    Object, Array, JSON, console, setTimeout, clearTimeout, setInterval, clearInterval,
+    Object, Array, JSON, console,
+    setTimeout: options.setTimeout ?? setTimeout,
+    clearTimeout: options.clearTimeout ?? clearTimeout,
+    setInterval: options.setInterval ?? (() => 0),
+    clearInterval: options.clearInterval ?? (() => {}),
   }
   vm.runInNewContext(source, sandbox, { filename: 'dsh-deck-bridge/lib/client.js' })
   const module = state.factory(sandbox.require)
@@ -129,6 +158,8 @@ function find(tree, predicate) {
 
 const ui = (name) => (element) => element.props['data-ui'] === name
 const rowWith = (label) => (element) => element.props['data-deck-row'] === '' && texts(element).includes(label)
+const button = (node, label) => find(node, (element) => ui('button')(element)
+  && (label === undefined || texts(element).includes(label)))
 
 const results = []
 function test(name, fn) {
@@ -154,13 +185,15 @@ test('不安装 DeckShellNav（导航归 dsh-deck-touch）', () => {
   assert.equal('DeckDeckTouch' in window, false)
 })
 
-test('控件来自原生 primitives，不手写按钮/开关', () => {
+test('界面只用 DSH 原生 primitives，没有自建样式', () => {
   const { state } = setup()
   assert.ok(state.requires.includes('@deepseek-ai/dsh-client-ui-primitives'))
-  for (const banned of ["999px", 'dsw-alias-switch-thumb', 'dsw-alias-state-warn-primary', 'dsw-alias-bg-module-platform']) {
+  for (const banned of ['style:', 'cssText', 'className', 'borderRadius', 'fontSize', 'rgba(', 'SHARE_STYLE']) {
     assert.equal(source.includes(banned), false, `不该再手写 ${banned}`)
   }
-  assert.ok(source.includes('SegmentedControl'))
+  assert.ok(source.includes('DisclosureRow'), '设置行应复用原生 DisclosureRow')
+  assert.ok(source.includes("@deepseek-ai/dsh-client-ui-primitives"), '仍应依赖原生 primitives')
+  assert.ok(source.includes('Tag'), '状态应复用原生 Tag')
   assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings'), '仍应声明设置页插件')
 })
 
@@ -170,6 +203,7 @@ test('没有 DeckShellBridge 也能渲染成 Deck 设置', () => {
   assert.equal(tree.type, 'section')
   assert.equal(tree.props['aria-label'], 'Deck 设置')
   assert.equal(tree.props['data-deck-settings'], 'app')
+  assert.equal(tree.props.style, undefined, '根节点不该带内联样式')
 })
 
 const permissionGroups = [
@@ -205,24 +239,15 @@ test('设置内容从连接分组开始，侧栏保留 Deck 设置名称', () =>
   assert.equal(source.includes("'openJobs'"), false, '不该再调用快捷面板')
 })
 
-test('每组最后一行去掉分隔线（对齐原生 settings column）', () => {
-  const { state } = setup({ settings: { permissionGroups } })
+test('每一行都由原生 DisclosureRow 渲染，整页没有内联样式', () => {
+  const { state } = setup({ settings: { host: { alive: true }, permissionGroups } })
   const tree = render(state.registrations[0].component())
-  const byParent = new Map()
-  walk(tree, null, (element, parent) => {
-    if (element.props['data-deck-row'] !== '') return
-    byParent.set(parent, [...(byParent.get(parent) ?? []), element])
-  })
-  assert.ok(byParent.size >= 5, `应至少有 5 组行，实际 ${byParent.size}`)
-  for (const rows of byParent.values()) {
-    rows.forEach((row, index) => {
-      const border = row.props.style.borderBottom
-      if (index === rows.length - 1) {
-        assert.ok(border === undefined || border === 'none', `末行不该有分隔线：${border}`)
-      } else {
-        assert.equal(border, '0.5px solid var(--dsw-alias-border-l2)', `第 ${index + 1} 行分隔线不对`)
-      }
-    })
+  const rows = []
+  walk(tree, null, element => { if (element.props['data-deck-row'] === '') rows.push(element) })
+  assert.ok(rows.length >= 10, `设置行太少：${rows.length}`)
+  for (const item of rows) {
+    assert.equal(item.props.style, undefined, '行不该自带内联样式')
+    assert.ok(find(item, ui('disclosure-row')), '行应该由原生 DisclosureRow 渲染')
   }
 })
 
@@ -247,9 +272,10 @@ test('在 DSH 设置直接显示原生权限清单，按行调用对应权限', 
   const permissions = permissionGroups.flatMap(group => group.rows).filter(row => row.key !== 'overlay')
   for (const permission of permissions) {
     const row = find(tree, rowWith(permission.title))
-    assert.equal(row.type, 'button')
+    assert.ok(row, `缺少 ${permission.title}`)
+    assert.equal(find(row, ui('tag')).props['data-tone'], permission.enabled ? 'success' : 'neutral')
     assert.ok(texts(row).includes(permission.status))
-    row.props.onClick()
+    button(row, permission.enabled ? '查看' : '去开启').props.onClick()
   }
   assert.deepEqual(requested, permissions.map(permission => permission.key))
   assert.equal(find(find(tree, rowWith('通知')), ui('state-dot')).props['data-state'], 'done')
@@ -268,7 +294,7 @@ test('悬浮窗设置集中四项，沿用自动消失值并保留系统权限�
   })
   assert.equal(find(renderSettings(), rowWith('小窗自动消失')), undefined)
   assert.equal(find(renderSettings(), rowWith('副屏自动消失')), undefined)
-  find(renderSettings(), rowWith('悬浮窗设置')).props.onClick()
+  button(find(renderSettings(), rowWith('悬浮窗设置')), '打开').props.onClick()
   const modal = () => find(renderSettings(), ui('modal'))
   const labels = ['悬浮窗是否显示', '副屏是否显示', 'APP外副屏是否显示', '副屏自动消失']
   assert.deepEqual(texts(modal()).filter(text => labels.includes(text)), labels)
@@ -278,7 +304,7 @@ test('悬浮窗设置集中四项，沿用自动消失值并保留系统权限�
     toggle().props.onClick()
     assert.equal(toggle().props['aria-checked'], false)
   }
-  find(modal(), el => ui('button')(el) && texts(el).includes('系统悬浮窗权限')).props.onClick()
+  button(modal(), '系统悬浮窗权限').props.onClick()
   assert.deepEqual(calls, [['floatingVisible', false], ['previewVisible', false], ['previewOutside', false], ['previewAutoHide', false], 'overlay'])
 })
 
@@ -294,17 +320,16 @@ test('音量键熄屏读取原生开关，原生确认写入后才更新', () =>
     },
   })
   const entry = find(renderSettings(), rowWith('音量键熄屏'))
-  assert.equal(entry.type, 'button')
   assert.equal(find(entry, ui('switch')), undefined)
-  entry.props.onClick()
-  const toggle = (render) => find(find(render(), ui('modal')), ui('switch'))
-  assert.equal(toggle(renderSettings).props['aria-checked'], false)
-  toggle(renderSettings).props.onClick()
-  assert.equal(toggle(renderSettings).props['aria-checked'], false)
-  toggle(renderSettings).props.onClick()
-  assert.equal(toggle(renderSettings).props['aria-checked'], true)
-  toggle(renderSettings).props.onClick()
-  assert.equal(toggle(renderSettings).props['aria-checked'], false)
+  button(entry, '设置').props.onClick()
+  const toggle = () => find(find(renderSettings(), ui('modal')), ui('switch'))
+  assert.equal(toggle().props['aria-checked'], false)
+  toggle().props.onClick()
+  assert.equal(toggle().props['aria-checked'], false)
+  toggle().props.onClick()
+  assert.equal(toggle().props['aria-checked'], true)
+  toggle().props.onClick()
+  assert.equal(toggle().props['aria-checked'], false)
   assert.deepEqual(calls, [true, true, false])
 
   const older = setup({ settings: {} })
@@ -317,7 +342,7 @@ test('音量键方案可在熄屏与遮罩间来回切换', () => {
     settings: { volumeKeyDarkScreen: true, darkScreenMode: 'ScreenOff' },
     bridge: { setDarkScreenMode(value) { calls.push(value); return true } },
   })
-  find(renderSettings(), rowWith('音量键熄屏')).props.onClick()
+  button(find(renderSettings(), rowWith('音量键熄屏')), '设置').props.onClick()
   const modal = () => find(renderSettings(), ui('modal'))
   assert.ok(find(modal(), ui('switch')))
   const mode = () => find(find(modal(), rowWith('音量键方案')), ui('segmented'))
@@ -346,7 +371,7 @@ test('诊断与关于的更新按钮自动检查，依赖插件为一个更新�
   const row = find(about, rowWith('DSH 运行时'))
   assert.ok(texts(row).includes('0.4.2'))
   assert.ok(find(row, ui('segmented')))
-  find(row, element => ui('button')(element) && texts(element).includes('检查更新')).props.onClick()
+  button(row, '检查更新').props.onClick()
   const modal = find(renderSettings(), ui('modal'))
   assert.equal(modal.props.description, undefined)
   for (const name of ['DSH 运行时', 'Deck 插件组合包', 'APP 版本']) {
@@ -354,8 +379,8 @@ test('诊断与关于的更新按钮自动检查，依赖插件为一个更新�
   }
   assert.equal(find(modal, rowWith('Bridge 插件')), undefined)
   assert.equal(find(modal, rowWith('Touch 插件')), undefined)
-  find(find(modal, rowWith('Deck 插件组合包')), ui('button')).props.onClick()
-  find(modal, element => ui('button')(element) && texts(element).includes('一键更新')).props.onClick()
+  button(find(modal, rowWith('Deck 插件组合包')), '更新').props.onClick()
+  button(modal, '一键更新').props.onClick()
   assert.deepEqual(calls, [['check', 'latest'], ['download', 'plugins'], ['download', 'all']])
 })
 
@@ -372,22 +397,11 @@ test('整组更新显示组合包的当前和目标版本', () => {
     },
   })
   const about = find(renderSettings(), element => element.children[0]?.type === 'h3' && texts(element.children[0]).includes('诊断与关于'))
-  const labels = texts(about)
-  assert.ok(labels.indexOf('APP 版本') < labels.indexOf('DSH 运行时'))
-  const row = find(about, rowWith('DSH 运行时'))
-  assert.ok(texts(row).includes('0.4.2'))
-  assert.ok(find(row, ui('segmented')))
-  find(row, element => ui('button')(element) && texts(element).includes('检查更新')).props.onClick()
+  button(find(about, rowWith('DSH 运行时')), '检查更新').props.onClick()
   const modal = find(renderSettings(), ui('modal'))
-  assert.equal(modal.props.description, undefined)
-  for (const name of ['DSH 运行时', 'Deck 插件组合包', 'APP 版本']) {
-    assert.ok(find(modal, rowWith(name)))
-  }
   assert.ok(texts(find(modal, rowWith('Deck 插件组合包'))).some(text => text.includes('0.4.2 → 0.4.3')))
-  assert.equal(find(modal, rowWith('Bridge 插件')), undefined)
-  assert.equal(find(modal, rowWith('Touch 插件')), undefined)
-  find(find(modal, rowWith('Deck 插件组合包')), ui('button')).props.onClick()
-  find(modal, element => ui('button')(element) && texts(element).includes('一键更新')).props.onClick()
+  button(find(modal, rowWith('Deck 插件组合包')), '更新').props.onClick()
+  button(modal, '一键更新').props.onClick()
   assert.deepEqual(calls, [['check', 'latest'], ['download', 'plugins'], ['download', 'all']])
 })
 
@@ -430,125 +444,19 @@ test('下载中显示进度且控件禁用', () => {
   })
   const tree = render(state.registrations[0].component())
   const labels = texts(tree)
-  assert.ok(labels.some(t => t.includes('正在下载') && t.includes('50%')), `缺少进度文案：${labels.filter(t => t.includes('下载'))}`)
+  assert.ok(labels.some(text => text.includes('正在下载') && text.includes('50%')), `缺少进度文案：${labels.filter(text => text.includes('下载'))}`)
   assert.equal(find(tree, ui('segmented')).props.disabled, true)
   assert.equal(find(tree, ui('segmented')).props['data-value'], 'latest')
 })
 
-test('点手机连接整行会打开手机助手权限引导，已连接时也能进入', () => {
+test('点手机连接行里的设置按钮会打开手机助手权限引导', () => {
   for (const phone of ['未配对', '连接中', '运行中']) {
     const calls = []
     const { state } = setup({ settings: { phone }, bridge: { requestPermission: (key) => calls.push(key) } })
     const row = find(render(state.registrations[0].component()), rowWith('手机连接'))
-    assert.equal(row.type, 'button')
     assert.ok(texts(row).includes(phone))
-    row.props.onClick()
+    button(row, '设置').props.onClick()
     assert.deepEqual(calls, ['phoneHelper'])
-  }
-})
-
-test('分享文件通过目标输入框添加，目标不可用时保留批次并重试', async () => {
-  const fixtures = [
-    { name: 'notes.md', mime: 'text/markdown', buffer: Buffer.from('# Deck') },
-    { name: 'migration.tar.gz', mime: 'application/gzip', buffer: Buffer.alloc(360_000).map((_, index) => index % 251) },
-  ]
-  const pending = {
-    token: 'batch',
-    text: '原分享备注',
-    files: fixtures.map(({ name, mime, buffer }) => ({ name, mime, bytes: buffer.length })),
-  }
-  const sessions = Array.from({ length: 7 }, (_, index) => ({
-    sessionId: 'session-' + index, title: '会话 ' + index, updatedAt: index,
-  }))
-  sessions.push({ sessionId: 'child', title: '子会话', updatedAt: 100, origin: 'subagent' })
-  const events = []
-  const drafts = []
-  let active
-  let canAttach = false
-  function element(tag) {
-    return {
-      tag, children: [], style: {}, attributes: {}, listeners: {},
-      appendChild(child) { this.children.push(child) },
-      setAttribute(key, value) { this.attributes[key] = value },
-      addEventListener(name, listener) { this.listeners[name] = listener },
-      remove() { body.children = body.children.filter(child => child !== this) },
-    }
-  }
-  const body = element('body')
-  setup({
-    setTimeout(callback) { queueMicrotask(callback) },
-    document: {
-      body,
-      createElement: element,
-      querySelector: () => body.children[0] ?? null,
-      dispatchEvent(event) {
-        assert.equal(event.type, 'deck-composer-share')
-        const detail = event.detail
-        if (!canAttach || active !== detail.sessionId) return
-        drafts.push({ sessionId: detail.sessionId, files: detail.files, text: detail.text })
-        detail.result = null
-      },
-    },
-    bridge: {
-      pendingShare: () => JSON.stringify(pending),
-      readShareFile: (token, index, offset, length) => {
-        assert.equal(token, 'batch')
-        assert.ok(length <= 256 * 1024)
-        return fixtures[index].buffer.subarray(offset, offset + length).toString('base64')
-      },
-      finishShare: (token, done) => events.push(['finish', token, done]),
-    },
-    context: {
-      uiWorkspace: { openSession(sessionId) { events.push(['open', sessionId]); active = sessionId } },
-      workspaces: { list: { getSnapshot: () => ({ items: [
-        { workspaceId: 'older', sessionIds: ['session-1'] },
-        { workspaceId: 'current', sessionIds: ['session-6'] },
-      ] }) } },
-      sessions: {
-        list: { getSnapshot: () => ({ byId: Object.fromEntries(sessions.map(item => [item.sessionId, item])) }) },
-        async create(options) {
-          assert.equal(options.workspaceId, 'current')
-          events.push(['create'])
-          return 'new-session'
-        },
-      },
-      remote: { session: {
-        list: async () => ({ ok: true, value: sessions }),
-        prompt: async () => assert.fail('分享不发送消息'),
-      } },
-    },
-  })
-  await new Promise(resolve => setTimeout(resolve, 0))
-  const confirm = find(body, node => node.tag === 'button' && node.textContent === '导入')
-  assert.ok(confirm)
-  assert.equal(find(body, node => node.tag === 'textarea'), undefined)
-  const targets = []
-  walk(body, null, node => { if (node.listeners.click && node.tag === 'div') targets.push(node) })
-  assert.deepEqual(targets.map(node => node.children[1].children[0].textContent),
-    ['新建会话', '会话 6', '会话 5', '会话 4', '会话 3', '会话 2'])
-  await confirm.listeners.click()
-  assert.ok(find(body, node => node.textContent?.includes('目标会话暂时无法接收分享')))
-  assert.equal(confirm.disabled, false)
-  assert.deepEqual(events, [['create'], ['open', 'new-session']])
-
-  // A retry of New reuses the created session. The user can also switch targets.
-  await confirm.listeners.click()
-  assert.deepEqual(events, [['create'], ['open', 'new-session'], ['open', 'new-session']])
-  targets[1].listeners.click()
-  canAttach = true
-  await confirm.listeners.click()
-  assert.deepEqual(events, [
-    ['create'], ['open', 'new-session'], ['open', 'new-session'], ['open', 'session-6'], ['finish', 'batch', true],
-  ])
-  assert.equal(body.children.length, 0)
-  assert.equal(drafts.length, 1)
-  assert.equal(drafts[0].sessionId, 'session-6')
-  assert.equal(drafts[0].text, '')
-  for (const [index, file] of drafts[0].files.entries()) {
-    assert.ok(file instanceof File)
-    assert.equal(file.name, fixtures[index].name)
-    assert.equal(file.type, fixtures[index].mime)
-    assert.deepEqual(Buffer.from(await file.arrayBuffer()), fixtures[index].buffer)
   }
 })
 
@@ -572,19 +480,124 @@ test('配置文件通过 Bridge 弹窗读取，用原版本保存修改', async 
   await new Promise(resolve => setTimeout(resolve, 0))
   const field = find(renderSettings(1), element => element.type === 'textarea')
   assert.equal(field.props.value, '- merge: {}')
+  assert.equal(field.props.style, undefined, '文本框不该自带内联样式')
   field.props.onChange({ target: { value: '- merge: {enabled: true}' } })
-  const save = find(renderSettings(1), element => ui('button')(element) && texts(element).includes('保存'))
+  const save = button(renderSettings(1), '保存')
   await save.props.onClick()
   assert.deepEqual(requests, [
     { id: 1, action: 'read' },
     { id: 2, action: 'save', revision: 'first', text: '- merge: {enabled: true}' },
   ])
   assert.ok(texts(renderSettings(1)).includes('已保存。重启 DSH 后生效。'))
-  const exportFile = find(renderSettings(1), element => ui('button')(element) && texts(element).includes('导出'))
+  const exportFile = button(renderSettings(1), '导出')
   await exportFile.props.onClick()
   assert.deepEqual(requests[2], { id: 3, action: 'export' })
   assert.ok(texts(renderSettings(1)).includes('已导出配置文件'))
   assert.equal(listeners.size, 0)
+})
+
+test('分享导入走原生 Modal，导入到目标会话', async () => {
+  const fixtures = [
+    { name: 'notes.md', mime: 'text/markdown', buffer: Buffer.from('# Deck') },
+    { name: 'migration.tar.gz', mime: 'application/gzip', buffer: Buffer.alloc(360_000).map((_, index) => index % 251) },
+  ]
+  const pending = {
+    token: 'batch',
+    text: '原分享备注',
+    files: fixtures.map(({ name, mime, buffer }) => ({ name, mime, bytes: buffer.length })),
+  }
+  const sessions = Array.from({ length: 7 }, (_, index) => ({
+    sessionId: 'session-' + index, title: '会话 ' + index, updatedAt: index,
+  }))
+  sessions.push({ sessionId: 'child', title: '子会话', updatedAt: 100, origin: 'subagent' })
+  const events = []
+  const drafts = []
+  let active
+  let canAttach = false
+  let finished = false
+  const box = setup({
+    effects: true,
+    setTimeout(callback) { queueMicrotask(callback) },
+    bridge: {
+      pendingShare: () => (finished ? null : JSON.stringify(pending)),
+      readShareFile: (token, index, offset, length) => {
+        assert.equal(token, 'batch')
+        assert.ok(length <= 256 * 1024)
+        return fixtures[index].buffer.subarray(offset, offset + length).toString('base64')
+      },
+      finishShare: (token, done) => { finished = true; events.push(['finish', token, done]) },
+    },
+    document: {
+      documentElement: { lang: 'zh-CN' },
+      dispatchEvent(event) {
+        assert.equal(event.type, 'deck-composer-share')
+        const detail = event.detail
+        if (!canAttach || active !== detail.sessionId) return
+        drafts.push({ sessionId: detail.sessionId, files: detail.files, text: detail.text })
+        detail.result = null
+      },
+    },
+    context: {
+      uiWorkspace: { openSession(sessionId) { events.push(['open', sessionId]); active = sessionId } },
+      workspaces: { list: { getSnapshot: () => ({ items: [
+        { workspaceId: 'older', sessionIds: ['session-1'] },
+        { workspaceId: 'current', sessionIds: ['session-6'] },
+      ] }) } },
+      sessions: {
+        list: { getSnapshot: () => ({ byId: Object.fromEntries(sessions.map(item => [item.sessionId, item])) }) },
+        async create(options) {
+          assert.equal(options.workspaceId, 'current')
+          events.push(['create'])
+          return 'new-session'
+        },
+      },
+      remote: { session: { list: async () => ({ ok: true, value: sessions }) } },
+    },
+  })
+  const layer = box.state.registrations.find(({ spec }) => spec.name === 'conversation.hero.frame')
+  assert.ok(layer, '分享层应挂在 conversation.hero.frame 上')
+  const mount = () => { box.resetHooks(); return render(layer.component({ children: null })) }
+  mount()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  let tree = mount()
+  const modal = () => find(mount(), ui('modal'))
+  assert.ok(modal(), '有批次时应弹出原生 Modal')
+  assert.ok(texts(modal()).includes('导入到 Deck'))
+  assert.ok(find(mount(), element => element.props['data-deck-share'] === ''))
+  const targets = find(tree, element => element.props['data-deck-share-targets'] === '')
+  assert.deepEqual(texts(targets), ['新建会话', '会话 6', '会话 5', '会话 4', '会话 3', '会话 2'])
+
+  // 目标还没绑定好：保留批次、给出提示，不丢数据。
+  const firstImport = button(modal(), '导入')
+  assert.ok(firstImport, `弹窗里应有导入按钮：${texts(modal()).join(' / ')}`)
+  await firstImport.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.ok(texts(modal()).some(text => text.includes('目标会话暂时无法接收分享')), texts(modal()).join(' / '))
+  assert.deepEqual(events, [['create'], ['open', 'new-session']])
+
+  // 换目标会话后重试：文件按块读出来交给 composer，然后关闭批次。
+  tree = mount()
+  const target = find(tree, element => ui('button')(element) && texts(element).includes('会话 6'))
+  assert.ok(target, `目标会话应可点：${texts(tree).join(' / ')}`)
+  target.props.onClick()
+  canAttach = true
+  const secondImport = button(modal(), '导入')
+  assert.ok(secondImport, '第二次导入按钮应在')
+  await secondImport.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(events, [
+    ['create'], ['open', 'new-session'], ['open', 'session-6'], ['finish', 'batch', true],
+  ])
+  assert.equal(drafts.length, 1)
+  assert.equal(drafts[0].sessionId, 'session-6')
+  assert.equal(drafts[0].text, '')
+  for (const [index, file] of drafts[0].files.entries()) {
+    assert.ok(file instanceof File)
+    assert.equal(file.name, fixtures[index].name)
+    assert.equal(file.type, fixtures[index].mime)
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), fixtures[index].buffer)
+  }
+  assert.equal(modal(), undefined, '导入完成后弹窗关闭')
 })
 
 test('正在等待的 hand_to_user 按钮只打开所属会话和调用', () => {
@@ -602,19 +615,15 @@ test('正在等待的 hand_to_user 按钮只打开所属会话和调用', () => 
   }
   const pending = render(registration.component({ ...props, phase: 'start' }))
   assert.ok(texts(pending).includes('请在副屏登录'))
-  find(pending, ui('button')).props.onClick()
+  assert.ok(find(pending, ui('disclosure-row')), '手机行也走原生 DisclosureRow')
+  button(pending, '我来操作').props.onClick()
   assert.deepEqual(messages, [{ sessionId: 'session-one', callId: 'call-first' }])
-  assert.equal(find(render(registration.component({ ...props, phase: 'result' })), ui('button')), undefined)
+  assert.equal(button(render(registration.component({ ...props, phase: 'result' }))), undefined)
   const withoutBridge = setup()
   assert.equal(withoutBridge.state.registrations.some(({ spec }) => spec.name === 'tool.call.toolview'), false)
 })
 
-// 手机占用/授权卡片：错误码来自手机工具结果里的统一 JSON。
-function phoneRegistration(state, name = 'phone_tap') {
-  return state.registrations.find(({ spec }) => spec.name === 'tool.call.toolview'
-    && spec.key === 'mcp__deck_phone__' + name)
-}
-
+// 手机占用/授权卡片：错误码来自手机工具结果里的统一 JSON，卡片交给原生审批卡工厂。
 function phoneResult(props, payload) {
   const text = typeof payload === 'string' ? payload : JSON.stringify(payload)
   return {
@@ -624,89 +633,152 @@ function phoneResult(props, payload) {
   }
 }
 
-test('手机占用和授权错误码渲染成卡片', () => {
-  const { state } = setup({ bridge: {
-    requestPhoneTakeover: () => true,
+function phoneSetup(bridge) {
+  const calls = []
+  const box = setup({ bridge, document: { documentElement: { lang: 'zh-CN' } } })
+  const registration = box.state.registrations.find(({ spec }) => spec.name === 'tool.call.toolview'
+    && spec.key === 'mcp__deck_phone__phone_tap')
+  const cards = []
+  const renderFactorySlot = (name, input) => {
+    cards.push({ name, input })
+    const children = [input.title, input.description].filter(value => typeof value === 'string')
+    return { type: 'div', props: { 'data-ui': 'approval-card', 'data-slot': name, children }, children }
+  }
+  const propsFor = payload => ({
+    ...phoneResult(registration.spec.inject('session-one'), payload),
+    renderFactorySlot,
+  })
+  // mount 重来一份（重置 hook 值），rerender 保留组件状态（例如卡片是否收起）。
+  const mount = payload => { box.resetView(); return render(registration.component(propsFor(payload))) }
+  const rerender = payload => { box.resetHooks(); return render(registration.component(propsFor(payload))) }
+  return { box, registration, cards, calls, mount, rerender, renderFactorySlot }
+}
+
+test('手机占用和授权错误码渲染成原生审批卡', () => {
+  const { cards, mount } = phoneSetup({
+    requestPhoneTakeover: (sessionId) => { cards.calls?.push?.(sessionId); return true },
     approvePhoneRequest: () => true,
     declinePhoneRequest: () => true,
-  } })
-  const registration = phoneRegistration(state)
-  assert.ok(registration, '应注册手机工具视图')
-  const inject = registration.spec.inject('session-one')
-
+  })
   for (const code of ['phone_in_use', 'phone_awaiting_takeover']) {
-    const tree = render(registration.component(phoneResult({ ...inject }, { ok: false, error: code })))
+    const tree = mount({ ok: false, error: code })
     const card = find(tree, element => element.props['data-deck-phone-takeover'] === '')
     assert.ok(card, `${code} 应显示接管卡片`)
     for (const text of ['另一个会话正在使用手机', '这个会话要操作手机，需要先取得控制权。']) {
       assert.ok(texts(card).includes(text), `${code} 缺少 ${text}`)
     }
   }
+  const takeover = cards.at(-1)
+  assert.equal(takeover.name, 'conversation.approval.card', '接管卡片用原生审批卡工厂')
+  assert.equal(takeover.input.title, '另一个会话正在使用手机')
+  assert.equal(takeover.input.allowLabel, '强行接管')
 
-  const permission = render(registration.component(phoneResult({ ...inject }, {
+  const permission = mount({
     ok: false, error: 'phone_permission_required',
     title: '允许操作微信？', detail: '这一步要点击发送', requestKey: 42, rememberable: true,
-  })))
+  })
   const card = find(permission, element => element.props['data-deck-phone-permission'] === '')
   assert.ok(card, '授权错误码应显示授权卡片')
   assert.ok(texts(card).includes('允许操作微信？'))
   assert.ok(texts(card).includes('这一步要点击发送'))
-  assert.ok(texts(card).includes('本次会话都允许'), 'rememberable 时提供本会话允许')
+  const answer = cards.at(-1)
+  assert.equal(answer.name, 'conversation.approval.card')
+  assert.equal(answer.input.allowLabel, '允许一次')
+  assert.equal(typeof answer.input.onAlways, 'function', 'rememberable 时提供本会话允许')
+
+  mount({ ok: false, error: 'phone_permission_required', requestKey: 7 })
+  assert.equal(cards.at(-1).input.onAlways, undefined, '不可记住时没有本会话允许')
 })
 
-test('手机卡片按钮调用对应原生桥方法', () => {
-  const calls = []
-  const { state, resetView, resetHooks } = setup({ bridge: {
+test('手机卡片按钮调用对应原生桥方法', async () => {
+  const { mount, rerender, cards, calls } = phoneSetup({
     requestPhoneTakeover: (sessionId) => { calls.push(['takeover', sessionId]); return true },
     approvePhoneRequest: (...args) => { calls.push(['approve', ...args]); return true },
     declinePhoneRequest: (...args) => { calls.push(['decline', ...args]); return true },
-  } })
-  const registration = phoneRegistration(state)
-  const inject = registration.spec.inject('session-one')
-  const view = payload => registration.component(phoneResult({ ...inject }, payload))
-  const button = (tree, label) => find(tree, element => ui('button')(element) && texts(element).includes(label))
-  const mount = payload => { resetView(); return render(view(payload)) }
+  })
   const takeover = { ok: false, error: 'phone_awaiting_takeover' }
   const permission = { ok: false, error: 'phone_permission_required', requestKey: 42, rememberable: true }
 
-  button(mount(takeover), '强行接管').props.onClick()
+  mount(takeover)
+  await cards.at(-1).input.onAllow()
   assert.deepEqual(calls, [['takeover', 'session-one']])
-  resetHooks()
-  const waiting = button(render(view(takeover)), '等待中…')
-  assert.equal(waiting.props.disabled, true, '接管后按钮置灰')
+  assert.equal(rerender(takeover), null, '接管成功后卡片自己收起')
 
   calls.length = 0
-  const waitCard = mount(takeover)
-  button(waitCard, '继续等待').props.onClick()
+  mount(takeover)
+  await cards.at(-1).input.onReject()
   assert.deepEqual(calls, [], '继续等待不发请求')
-  resetHooks()
-  assert.equal(render(view(takeover)), null, '继续等待只关掉卡片')
+  assert.equal(rerender(takeover), null, '继续等待只关掉卡片')
 
-  button(mount(permission), '允许一次').props.onClick()
-  button(mount(permission), '本次会话都允许').props.onClick()
-  button(mount(permission), '拒绝').props.onClick()
+  mount(permission)
+  await cards.at(-1).input.onAllow()
+  await cards.at(-1).input.onAlways()
+  await cards.at(-1).input.onReject()
   assert.deepEqual(calls, [['approve', 42], ['approve', 42, true], ['decline', 42]])
 })
 
-test('旧版 App 缺少接管/授权方法时只显示卡片文案', () => {
-  const { state } = setup({ bridge: {} })
-  const registration = phoneRegistration(state)
-  assert.ok(registration, '注册不依赖接管方法')
-  const inject = registration.spec.inject('session-one')
+test('原生桥拒绝时卡片保持可重试', async () => {
+  const { mount, rerender, cards } = phoneSetup({
+    requestPhoneTakeover: () => false,
+    approvePhoneRequest: () => false,
+    declinePhoneRequest: () => false,
+  })
+  mount({ ok: false, error: 'phone_awaiting_takeover' })
+  await assert.rejects(() => cards.at(-1).input.onAllow(), /takeover rejected/)
+  const retried = find(rerender({ ok: false, error: 'phone_awaiting_takeover' }), element => element.props['data-deck-phone-takeover'] === '')
+  assert.ok(texts(retried).some(text => text.includes('这次接管没有成功')), '失败后给出可重试说明')
 
-  const takeover = render(registration.component(phoneResult({ ...inject }, { ok: false, error: 'phone_in_use' })))
+  mount({ ok: false, error: 'phone_permission_required', requestKey: 5 })
+  await assert.rejects(() => cards.at(-1).input.onAllow(), /phone answer rejected/)
+  const again = find(rerender({ ok: false, error: 'phone_permission_required', requestKey: 5 }), element => element.props['data-deck-phone-permission'] === '')
+  assert.ok(texts(again).some(text => text.includes('这次确认已经失效')))
+})
+
+test('旧版 App 缺少接管/授权方法时只显示说明', () => {
+  const { mount, cards } = phoneSetup({})
+  const takeover = mount({ ok: false, error: 'phone_in_use' })
   const takeoverCard = find(takeover, element => element.props['data-deck-phone-takeover'] === '')
   assert.ok(takeoverCard, '说明照常显示')
-  assert.equal(find(takeoverCard, element => ui('button')(element) && texts(element).includes('强行接管')), undefined)
-  assert.ok(find(takeoverCard, element => ui('button')(element) && texts(element).includes('继续等待')), '本地按钮保留')
+  assert.equal(cards.length, 0, '没有接管方法时不画卡片')
+  assert.ok(texts(takeoverCard).includes('另一个会话正在使用手机'))
+  assert.equal(button(takeoverCard), undefined, '不放点不动的按钮')
 
-  const permission = render(registration.component(phoneResult({ ...inject }, {
+  const permission = mount({
     ok: false, error: 'phone_permission_required', requestKey: 7, rememberable: true,
-  })))
+  })
   const permissionCard = find(permission, element => element.props['data-deck-phone-permission'] === '')
   assert.ok(permissionCard, '说明照常显示')
   assert.ok(texts(permissionCard).includes('需要确认手机操作'), '没有 title 时用默认标题')
-  assert.equal(find(permissionCard, ui('button')), undefined)
+  assert.equal(button(permissionCard), undefined)
+})
+
+test('手机截图用原生灯箱查看', () => {
+  const { box, registration, renderFactorySlot } = phoneSetup({})
+  const props = () => ({
+    ...registration.spec.inject('session-one'),
+    toolName: 'mcp__deck_phone__phone_screenshot',
+    callId: 'call-shot',
+    phase: 'result',
+    block: {
+      isError: false,
+      content: [
+        { type: 'text', text: '已截图' },
+        { type: 'image', mimeType: 'image/png', data: 'QUJD' },
+      ],
+    },
+    renderFactorySlot,
+  })
+  box.resetView()
+  const tree = render(registration.component(props()))
+  assert.ok(texts(tree).includes('已截图'))
+  const open = button(tree, '查看截图')
+  assert.ok(open, '截图应给一个原生按钮')
+  open.props.onClick()
+  box.resetHooks()
+  const lightbox = find(render(registration.component(props())), ui('lightbox'))
+  assert.ok(lightbox, '点开后是原生 ImageLightbox')
+  assert.ok(String(lightbox.props.src).startsWith('data:image/png;base64,'))
+  assert.equal(lightbox.props.labels.dialog, '手机截图')
 })
 
 const completed = await Promise.all(results)
