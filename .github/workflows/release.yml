@@ -39,7 +39,7 @@ jobs:
           fi
       - name: Publish to npm
         if: steps.existing.outputs.skip != 'true'
-        run: npm publish --provenance --access public --tag bundle
+        run: npm publish --provenance --access public
       - name: Wait for the version to go live
         if: steps.existing.outputs.skip != 'true'
         run: |
