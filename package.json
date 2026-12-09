@@ -1,6 +1,6 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "description": "DSH Deck bundle for Deck settings, touch navigation, and phone control",
   "type": "module",
   "main": "lib/index.js",
@@ -19,7 +19,8 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-tool"
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-ui-approval"
       ]
     },
     "bundle": {
