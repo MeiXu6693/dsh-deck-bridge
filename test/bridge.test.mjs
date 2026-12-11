@@ -65,13 +65,13 @@ function setup(options = {}) {
     }, option.label))),
     Tag: (props) => React.createElement('span', { 'data-ui': 'tag', 'data-tone': props.tone || 'outline' }, props.children),
     Menu: (props) => props.open
-      ? React.createElement('div', { 'data-ui': 'menu', 'data-value': props['data-value'] },
+      ? React.createElement('div', { 'data-ui': 'menu', 'data-value': props['data-value'], 'data-side': props.side || 'bottom' },
         props.anchor,
         (props.items || []).map(item => React.createElement('button', {
           type: 'button', key: item.id, 'data-item': item.id,
           onClick: () => { props.onSelect(item.id); props.onClose(); },
         }, item.label)))
-      : React.createElement('span', { 'data-ui': 'grant-menu', 'data-value': props['data-value'] }, props.anchor),
+      : React.createElement('span', { 'data-ui': 'grant-menu', 'data-value': props['data-value'], 'data-side': props.side || 'bottom' }, props.anchor),
     Input: (props) => React.createElement('input', {
       'data-ui': 'input', type: props.type, value: props.value, placeholder: props.placeholder,
       'aria-label': props['aria-label'], onChange: props.onChange,
@@ -664,6 +664,7 @@ test('面板写入都走原生桥：总开关、能力组、详情里的授权�
   const systemRow = find(detail(), rowWith('系统操作'))
   find(systemRow, element => element.type === 'button').props.onClick()
   const systemMenu = find(detail(), ui('menu'))
+  assert.equal(systemMenu.props['data-side'], 'top', '系统命令在弹窗最下面，菜单向上展开')
   const allowSystem = find(systemMenu, element => element.type === 'button' && texts(element).join('') === '允许')
   allowSystem.props.onClick()
   button(detail(), '撤销').props.onClick()
