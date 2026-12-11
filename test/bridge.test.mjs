@@ -453,6 +453,49 @@ test('整组更新显示组合包的当前和目标版本', () => {
   assert.deepEqual(calls, [['check', 'latest'], ['download', 'plugins'], ['download', 'all']])
 })
 
+test('组合包没有更新时显示已是最新，而不是尚未检查', () => {
+  const rows = {
+    bridge: { current: '0.3.21', version: '0.3.21', phase: 'current' },
+    runtime: { current: '0.2.3-alpha.4', version: '0.2.3-alpha.4', phase: 'current' },
+    apk: { current: '0.1.87', version: '0.1.87', phase: 'current' },
+  }
+  const { renderSettings } = setup({
+    settings: { runtimeVersion: '0.2.3-alpha.4', runtimeChannel: 'alpha', deckUpdates: { channel: 'alpha', rows } },
+    bridge: { checkDeckUpdates: () => true, downloadDeckUpdate: () => true },
+  })
+  button(find(renderSettings(), rowWith('DSH 运行时')), '检查更新').props.onClick()
+  const modal = find(renderSettings(), ui('modal'))
+  const pack = find(modal, rowWith('Deck 插件组合包'))
+  assert.ok(texts(pack).some(text => text.includes('已是最新')), '组合包显示已是最新')
+  assert.ok(!texts(pack).some(text => text.includes('尚未检查')), '不能再落回尚未检查')
+  assert.equal(button(modal, '一键更新').props.disabled, true, '全部已是最新时一键更新仍禁用')
+})
+
+test('运行时可用且快照没有 touch 行时，一键更新可用', () => {
+  const calls = []
+  const rows = {
+    bridge: { current: '0.3.21', version: '0.3.21', phase: 'current' },
+    runtime: { current: '0.2.3-alpha.4', version: '0.2.3-alpha.5', phase: 'available' },
+    apk: { current: '0.1.87', version: '0.1.87', phase: 'current' },
+  }
+  const { renderSettings } = setup({
+    settings: { runtimeVersion: '0.2.3-alpha.4', runtimeChannel: 'alpha', deckUpdates: { channel: 'alpha', rows } },
+    bridge: {
+      checkDeckUpdates(channel) { calls.push(['check', channel]); return true },
+      downloadDeckUpdate(key) { calls.push(['download', key]); return true },
+    },
+  })
+  const about = find(renderSettings(), element => element.children[0]?.type === 'h3' && texts(element.children[0]).includes('诊断与关于'))
+  button(find(about, rowWith('DSH 运行时')), '检查更新').props.onClick()
+  const modal = find(renderSettings(), ui('modal'))
+  assert.ok(texts(find(modal, rowWith('Deck 插件组合包'))).some(text => text.includes('已是最新')))
+  assert.ok(texts(find(modal, rowWith('DSH 运行时'))).some(text => text.includes('可更新')))
+  assert.equal(button(modal, '一键更新').props.disabled, false, '存在可更新项时一键更新可用')
+  button(find(modal, rowWith('DSH 运行时')), '更新').props.onClick()
+  button(modal, '一键更新').props.onClick()
+  assert.deepEqual(calls, [['check', 'alpha'], ['download', 'runtime'], ['download', 'all']])
+})
+
 test('点运行时通道立即检查目标版本，关闭弹窗仍显示已安装通道', () => {
   const calls = []
   const { renderSettings } = setup({
