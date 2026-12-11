@@ -518,12 +518,12 @@ const phoneGrants = (patch = {}) => ({
 
 
 
-/** phoneApps() 的一页：列表用 allowed/denied 汇总，不出现用户号。 */
+/** phoneApps() 的一页：列表用 changed（非默认授权项数）汇总，不出现用户号。 */
 const phoneApps = (patch = {}) => ({
   needsPermission: false,
   total: 1,
   apps: [
-    { package: 'com.miui.calculator', label: '计算器', allowed: 1, denied: 1, changedAt: 3 },
+    { package: 'com.miui.calculator', label: '计算器', allowed: 1, denied: 1, changed: 3, changedAt: 3 },
   ],
   ...patch,
 })
@@ -580,7 +580,7 @@ test('手机连接行打开面板 A：只读摘要、总开关、能力组、应
   assert.ok(labels.includes('能力组关闭后，即使应用被允许也不可用。'))
   // 列表行：应用名 + 包名 + 汇总状态，不出现用户号。
   const app = find(modal, rowWith('计算器'))
-  assert.ok(texts(app).includes('已允许 1 项'))
+  assert.ok(texts(app).includes('已修改 3 项'))
   assert.equal(labels.some(text => /用户\s*0/.test(text)), false)
 })
 
@@ -617,11 +617,18 @@ test('面板写入都走原生桥：总开关、能力组、详情里的授权�
   find(observeRow, element => element.type === 'button').props.onClick()
   const denyItem = find(allModals(renderSettings())[1], element => element.type === 'button' && texts(element).includes('拒绝'))
   denyItem.props.onClick()
+  // 系统命令行同样要能选「允许」并写到原生桥，不能停在默认。
+  const systemRow = find(detail(), rowWith('系统操作'))
+  find(systemRow, element => element.type === 'button').props.onClick()
+  const systemMenu = find(detail(), ui('menu'))
+  const allowSystem = find(systemMenu, element => element.type === 'button' && texts(element).join('') === '允许')
+  allowSystem.props.onClick()
   button(detail(), '撤销').props.onClick()
   assert.deepEqual(calls, [
     ['control', false],
     ['groupMode', 'INPUT', 'allow'],
     ['grant', 'com.miui.calculator', 0, 'OBSERVE', 'deny'],
+    ['grant', 'com.miui.calculator', 0, 'SYSTEM_COMMAND', 'allow'],
     ['revoke', 'com.miui.calculator', 0],
   ])
 })
@@ -788,8 +795,8 @@ test('搜索框零样式，200ms 防抖后按 query 重查首页', () => {
 test('应用详情：标题=应用名、副标题=包名，改完刷新列表', () => {
   const calls = []
   const listPages = [
-    { needsPermission: false, total: 1, apps: [{ package: 'com.b', label: 'B', allowed: 0, denied: 0 }] },
-    { needsPermission: false, total: 1, apps: [{ package: 'com.b', label: 'B', allowed: 1, denied: 0 }] },
+    { needsPermission: false, total: 1, apps: [{ package: 'com.b', label: 'B', allowed: 0, denied: 0, changed: 0 }] },
+    { needsPermission: false, total: 1, apps: [{ package: 'com.b', label: 'B', allowed: 1, denied: 0, changed: 1 }] },
   ]
   const { renderSettings } = setup({
     settings: {},
@@ -817,9 +824,9 @@ test('应用详情：标题=应用名、副标题=包名，改完刷新列表', 
 test('全部撤销逐个调 revokePhoneGrants，未授权应用不重复撤销', () => {
   const calls = []
   const apps = [
-    { package: 'com.a', label: 'A', allowed: 1, denied: 0 },
-    { package: 'com.b', label: 'B', allowed: 0, denied: 0 },
-    { package: 'com.c', label: 'C', allowed: 0, denied: 1 },
+    { package: 'com.a', label: 'A', allowed: 1, denied: 0, changed: 1 },
+    { package: 'com.b', label: 'B', allowed: 0, denied: 0, changed: 0 },
+    { package: 'com.c', label: 'C', allowed: 0, denied: 0, changed: 1 },
   ]
   const { renderSettings } = setup({
     settings: {},
@@ -833,6 +840,23 @@ test('全部撤销逐个调 revokePhoneGrants，未授权应用不重复撤销',
   const modal = openPhonePanel(renderSettings)()
   button(modal, '全部撤销').props.onClick()
   assert.deepEqual(calls, ['com.a', 'com.c'])
+})
+test('每次询问也计入已修改，列表不再只显示允许/拒绝', () => {
+  const apps = [
+    { package: 'com.ask', label: 'Ask', allowed: 0, denied: 0, changed: 1 },
+    { package: 'com.none', label: 'None', allowed: 0, denied: 0, changed: 0 },
+  ]
+  const { renderSettings } = setup({
+    settings: {},
+    bridge: {
+      phoneGrants: () => JSON.stringify(phoneGrants()),
+      phoneStatus: () => JSON.stringify({ rows: [] }),
+      phoneApps: () => JSON.stringify({ needsPermission: false, total: 2, apps }),
+    },
+  })
+  const modal = openPhonePanel(renderSettings)()
+  assert.ok(texts(find(modal, rowWith('Ask'))).includes('已修改 1 项'))
+  assert.ok(texts(find(modal, rowWith('None'))).includes('未修改'))
 })
 test('配置文件通过 Bridge 弹窗读取，用原版本保存修改', async () => {
   const requests = []
