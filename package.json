@@ -1,6 +1,6 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.3.24",
+  "version": "0.3.25",
   "description": "DSH Deck bundle for Deck settings, touch navigation, and phone control",
   "type": "module",
   "main": "lib/index.js",
@@ -43,7 +43,7 @@
   },
   "dependencies": {
     "dsh-deck-phone": "0.1.2",
-    "dsh-deck-touch": "0.2.4"
+    "dsh-deck-touch": "0.2.5"
   },
   "bundleDependencies": [
     "dsh-deck-touch",
