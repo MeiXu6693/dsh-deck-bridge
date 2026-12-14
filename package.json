@@ -1,7 +1,7 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.4.0",
-  "description": "DSH Deck settings plugin for DeepSeek Harness",
+  "version": "0.5.0",
+  "description": "DSH Deck bundle: Deck settings, touch navigation, and phone control",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -54,5 +54,13 @@
     "deepseek-harness",
     "deck",
     "android"
+  ],
+  "dependencies": {
+    "dsh-deck-phone": "0.2.0",
+    "dsh-deck-touch": "0.2.5"
+  },
+  "bundleDependencies": [
+    "dsh-deck-touch",
+    "dsh-deck-phone"
   ]
 }
