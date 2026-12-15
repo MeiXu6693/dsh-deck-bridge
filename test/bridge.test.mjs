@@ -291,6 +291,30 @@ test('每一行都是原生设置行：左标题/说明、右侧值与控件', (
   assert.equal(group.children[1].props.style.padding, '0 16px')
 })
 
+test('长值行尾最多占一半宽度，标题列不被挤成竖排', () => {
+  const longPhone = '手机控制还没准备好：请在「设置 › 手机操作」里完成一次连接，然后重试这次调用。'
+  const { state } = setup({
+    settings: {
+      host: { alive: true },
+      phone: longPhone,
+      phoneControl: { enabled: true, ready: false },
+      runtimeVersion: '0.3.0-alpha.1',
+      permissionGroups,
+    },
+  })
+  const tree = render(state.registrations[0].component())
+  const connection = find(tree, rowWith('手机连接'))
+  assert.ok(connection, '缺少手机连接行')
+  const tail = connection.children[1]
+  assert.equal(tail.props.style.maxWidth, '50%', '长状态最多占一半宽度，另一边留给标题/说明')
+  assert.equal(connection.children[0].props.style.flex, '1 1 0%', '标题列继续参与弹性宽度')
+  assert.ok(texts(connection).includes(longPhone), '长状态仍完整显示，只换行不截断')
+  // 带控件/按钮的行尾保持完整宽度，不能被一半宽度裁掉控件。
+  const runtime = find(tree, rowWith('DSH 运行时'))
+  assert.ok(runtime, '缺少运行时行')
+  assert.equal(runtime.children[1].props.style.maxWidth, undefined)
+})
+
 test('连接行用文案表达状态，不再给每行画状态点', () => {
   const { state } = setup({ settings: { host: { alive: true } } })
   const tree = render(state.registrations[0].component())
@@ -332,6 +356,81 @@ test('主页权限行整行可点并走 openPermissionTarget，手机助手只�
   assert.equal(helper.type, 'div')
   assert.ok(texts(helper).some(text => text.includes('无障碍') && text.includes('Shizuku')))
   assert.equal(find(tree, rowWith('权限设置')), undefined)
+})
+
+test('新版原生桥提供 phoneAuth：手机操作、Shizuku、无线调试与手机助手都直接触发授权动作', () => {
+  const calls = []
+  const opened = []
+  const rows = [
+    { key: 'phoneHelper', title: '手机助手', status: '去设置', on: false },
+  ]
+  const { renderSettings } = setup({
+    settings: {
+      phoneAuth: true,
+      phoneControl: { enabled: true, ready: false },
+      shizuku: '未授权',
+      wireless: '待配对',
+      host: { alive: true },
+    },
+    bridge: {
+      phoneStatus: () => JSON.stringify({ rows }),
+      openPermissionTarget: (key) => { opened.push(key); return true },
+      connectPhone: () => { calls.push('connectPhone'); return JSON.stringify({ ok: true, action: 'shizuku_permission' }) },
+      grantShizuku: () => { calls.push('grantShizuku'); return JSON.stringify({ ok: true, action: 'shizuku_permission' }) },
+      connectWireless: () => { calls.push('connectWireless'); return JSON.stringify({ ok: true, action: 'pairing' }) },
+    },
+  })
+  const tree = renderSettings()
+  const setupRow = find(tree, rowWith('手机操作'))
+  assert.ok(setupRow, '新版本要有「手机操作」设置入口')
+  assert.equal(setupRow.type, 'button', '手机操作整行可点')
+  assert.ok(texts(setupRow).includes('去连接'), '未就绪时显示去连接')
+  setupRow.props.onClick()
+  const shizukuRow = find(tree, rowWith('Shizuku'))
+  assert.ok(shizukuRow, '连接区要有 Shizuku 入口')
+  assert.equal(shizukuRow.type, 'button', 'Shizuku 行整行可点')
+  assert.ok(texts(shizukuRow).includes('未授权'), '显示原生 Shizuku 状态')
+  shizukuRow.props.onClick()
+  const wirelessRow = find(tree, rowWith('无线调试'))
+  assert.ok(wirelessRow, '连接区要有无线调试入口')
+  assert.equal(wirelessRow.type, 'button', '无线调试行整行可点')
+  assert.ok(texts(wirelessRow).includes('待配对'))
+  wirelessRow.props.onClick()
+  const helper = find(tree, rowWith('手机助手'))
+  assert.equal(helper.type, 'button', '有手机授权动作时手机助手整行可点')
+  helper.props.onClick()
+  assert.deepEqual(calls, ['connectPhone', 'grantShizuku', 'connectWireless', 'connectPhone'])
+  assert.deepEqual(opened, [], '手机助手不再误走系统权限页')
+  // 动作返回的结果就地显示，让用户知道下一步要开哪个系统页/授权。
+  const fresh = renderSettings()
+  assert.ok(texts(fresh).some(text => text.includes('Shizuku 的授权弹框')), '点击后显示 Shizuku 授权提示')
+  // 手机连接面板里也给出同一组连接方式，不让没授权的人卡在面板。
+  const entry = find(renderSettings(), rowWith('手机连接'))
+  entry.props.onClick()
+  const panel = find(renderSettings(), ui('modal'))
+  assert.ok(find(panel, rowWith('手机助手')), '面板有手机助手入口')
+  const panelShizuku = find(panel, rowWith('Shizuku'))
+  assert.ok(panelShizuku, '面板有 Shizuku 入口')
+  assert.equal(panelShizuku.type, 'button')
+  panelShizuku.props.onClick()
+  assert.equal(calls[calls.length - 1], 'grantShizuku')
+  const panelWireless = find(panel, rowWith('无线调试'))
+  assert.ok(panelWireless, '面板有无线调试入口')
+  panelWireless.props.onClick()
+  assert.equal(calls[calls.length - 1], 'connectWireless')
+})
+
+test('旧版 APK 没有 phoneAuth：不显示手机操作/无线调试入口，Shizuku 只显示状态', () => {
+  const { state } = setup({
+    settings: { phoneControl: { enabled: true, ready: false }, shizuku: '未授权' },
+    bridge: { phoneStatus: () => JSON.stringify({ rows: [] }) },
+  })
+  const tree = render(state.registrations[0].component())
+  assert.equal(find(tree, rowWith('手机操作')), undefined)
+  assert.equal(find(tree, rowWith('无线调试')), undefined)
+  const shizuku = find(tree, rowWith('Shizuku'))
+  assert.ok(shizuku, '旧版仍显示 Shizuku 状态')
+  assert.equal(shizuku.type, 'div', '没有授权动作时 Shizuku 行不可点')
 })
 
 test('悬浮窗面板三个开关 + 悬浮窗权限行，写入成功后才更新', () => {
