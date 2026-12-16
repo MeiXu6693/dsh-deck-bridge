@@ -77,7 +77,7 @@ function setup(options = {}) {
       'aria-label': props['aria-label'], onChange: props.onChange,
     }),
     DisclosureRow: (props) => React.createElement('div', {
-      'data-ui': 'disclosure-row', 'data-title': props.title, 'data-running': props.running === true ? '' : undefined,
+      'data-ui': 'disclosure-row', 'data-title': props.title, onClick: props.onToggle, 'data-running': props.running === true ? '' : undefined,
     },
       props.icon,
       React.createElement('span', { 'data-ui': 'disclosure-title' }, props.title),
@@ -212,6 +212,7 @@ test('界面只用 DSH 原生 primitives，没有自建样式', () => {
   for (const banned of ['cssText', 'className', 'SHARE_STYLE', 'rgba(']) {
     assert.equal(source.includes(banned), false, `不该再手写 ${banned}`)
   }
+  assert.doesNotMatch(source, /color-mix\(|gradient\(|#[a-f\d]{3,8}\b|createElement\(['"](?:svg|path|style)['"]|letterSpacing|backgroundImage/i)
   assert.ok(source.includes("@deepseek-ai/dsh-client-ui-primitives"), '仍应依赖原生 primitives')
   // 设置页几何照抄设备上 DSH 原生设置页（真机 CSSOM 量到的值），不是自拟数字。
   for (const native of [
@@ -286,6 +287,9 @@ test('每一行都是原生设置行：左标题/说明、右侧值与控件', (
   assert.equal(group.type, 'section')
   assert.equal(group.props['data-deck-group'], '')
   assert.equal(group.children[0].type, 'h3')
+  assert.equal(group.children[0].props.style.fontWeight, 500)
+  assert.equal(group.children[1].props.style.background, 'var(--dsw-alias-settings-card-fill, transparent)')
+  assert.equal(group.children[1].props.style.backgroundImage, undefined)
   assert.equal(group.children[0].props.style.fontSize, '13px', '组标题 13/22/500')
   assert.ok(String(group.children[1].props.style.border).includes('settings-card-stroke'), '组内容在原生卡片里')
   assert.equal(group.children[1].props.style.padding, '0 16px')
@@ -380,6 +384,11 @@ test('新版原生桥提供 phoneAuth：手机操作、Shizuku、无线调试与
       connectWireless: () => { calls.push('connectWireless'); return JSON.stringify({ ok: true, action: 'pairing' }) },
     },
   })
+  const collapsed = renderSettings()
+  const methods = find(collapsed, ui('disclosure-row'))
+  assert.equal(methods.props['data-title'], '连接方式')
+  assert.equal(find(collapsed, rowWith('无线调试')), undefined)
+  methods.props.onClick()
   const tree = renderSettings()
   const setupRow = find(tree, rowWith('手机操作'))
   assert.ok(setupRow, '新版本要有「手机操作」设置入口')
@@ -395,6 +404,7 @@ test('新版原生桥提供 phoneAuth：手机操作、Shizuku、无线调试与
   assert.ok(wirelessRow, '连接区要有无线调试入口')
   assert.equal(wirelessRow.type, 'button', '无线调试行整行可点')
   assert.ok(texts(wirelessRow).includes('待配对'))
+  assert.ok(texts(wirelessRow).some(text => text.includes('Deck 通知') && text.includes('6 位配对码') && text.includes('端口自动查找')))
   wirelessRow.props.onClick()
   const helper = find(tree, rowWith('手机助手'))
   assert.equal(helper.type, 'button', '有手机授权动作时手机助手整行可点')
@@ -416,6 +426,7 @@ test('新版原生桥提供 phoneAuth：手机操作、Shizuku、无线调试与
   assert.equal(calls[calls.length - 1], 'grantShizuku')
   const panelWireless = find(panel, rowWith('无线调试'))
   assert.ok(panelWireless, '面板有无线调试入口')
+  assert.deepEqual(texts(panelWireless), texts(wirelessRow))
   panelWireless.props.onClick()
   assert.equal(calls[calls.length - 1], 'connectWireless')
 })
@@ -1352,7 +1363,8 @@ test('没有连接方法的旧客户端不显示可点击的连接方式', () =>
   } })
   const main = renderSettings()
   assert.notEqual(find(main, rowWith('手机操作'))?.type, 'button')
-  assert.notEqual(find(main, rowWith('无线调试'))?.type, 'button')
+  find(main, ui('disclosure-row')).props.onClick()
+  assert.equal(find(renderSettings(), rowWith('无线调试')).type, 'div')
 })
 
 test('连接前重读授权，撤权后即使页面尚未刷新也不发起连接', () => {
