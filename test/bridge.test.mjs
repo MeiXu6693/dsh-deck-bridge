@@ -488,27 +488,17 @@ test('音量键熄屏读取原生开关，写入成功后才更新', () => {
   toggle().props.onClick()
   assert.equal(toggle().props['aria-checked'], true)
   assert.deepEqual(calls, [true, true])
+  // 只保留一个总开关：没有熄屏方案，也不再把功能限定在任务里。
+  const modal = () => find(renderSettings(), ui('modal'))
+  assert.equal(find(modal(), rowWith('熄屏方案')), undefined)
+  assert.equal(find(modal(), ui('segmented')), undefined)
+  assert.ok(!texts(modal()).some(text => text.includes('任务')), '文案不再限定任务')
+  assert.ok(!texts(modal()).some(text => text.includes('熄屏方案')), '不再提供方案选择')
   // 旧 APK 没有这个字段：入口还在，但说明要升级。
   const older = setup({ settings: {} })
   const oldEntry = find(older.renderSettings(), rowWith('音量键熄屏'))
   assert.ok(oldEntry, '旧 APK 仍显示入口')
   assert.ok(texts(oldEntry).some(text => text.includes('请更新 Deck 客户端')), '说明要升级')
-})
-
-test('音量键方案可在物理熄屏与透明遮罩间切换', () => {
-  const calls = []
-  const { renderSettings } = setup({
-    settings: { volumeKeyDarkScreen: true, darkScreenMode: 'ScreenOff' },
-    bridge: { setDarkScreenMode(value) { calls.push(value); return true } },
-  })
-  find(renderSettings(), rowWith('音量键熄屏')).props.onClick()
-  const modal = () => find(renderSettings(), ui('modal'))
-  const mode = () => find(find(modal(), rowWith('熄屏方案')), ui('segmented'))
-  for (const value of ['Overlay', 'ScreenOff']) {
-    find(mode(), element => element.props['data-option'] === value).props.onClick()
-    assert.equal(mode().props['data-value'], value)
-  }
-  assert.deepEqual(calls, ['Overlay', 'ScreenOff'])
 })
 
 test('诊断与关于的更新按钮自动检查，依赖插件为一个更新项', () => {
