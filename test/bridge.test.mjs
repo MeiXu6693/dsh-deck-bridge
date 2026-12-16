@@ -1322,6 +1322,56 @@ test('手机截图用原生灯箱查看', () => {
   assert.equal(lightbox.props.labels.dialog, '手机截图')
 })
 
+test('主页面将控制权限与连接区分，关闭时不隐式授权', () => {
+  const calls = []
+  const { renderSettings } = setup({
+    settings: { host: { alive: true }, phoneAuth: true, phoneControl: { enabled: false, ready: false },
+      wireless: '未配对', shizuku: '已授权', runtimeVersion: '0.3.0-alpha.1' },
+    bridge: {
+      phoneGrants: () => JSON.stringify({ enabled: false, groups: [], apps: [] }),
+      connectPhone: () => calls.push('connect'),
+      setPhoneControlEnabled: value => { calls.push(value); return true },
+    },
+  })
+  const main = renderSettings()
+  assert.ok(find(main, element => element.props['data-deck-overview'] === ''))
+  assert.equal(find(main, rowWith('DSH 运行时')).props.style.flexDirection, 'column')
+  find(main, rowWith('手机操作')).props.onClick()
+  assert.deepEqual(calls, [])
+  const panel = find(renderSettings(), element => element.props['data-deck-phone-panel'] === '')
+  assert.ok(panel)
+  const toggle = find(blockWith(panel, '手机控制'), ui('switch'))
+  assert.equal(toggle.props['aria-checked'], false)
+  toggle.props.onClick()
+  assert.deepEqual(calls, [true])
+})
+
+test('没有连接方法的旧客户端不显示可点击的连接方式', () => {
+  const { renderSettings } = setup({ settings: {
+    phoneAuth: true, shizuku: '未安装', wireless: '未配对', phoneControl: { enabled: true },
+  } })
+  const main = renderSettings()
+  assert.notEqual(find(main, rowWith('手机操作'))?.type, 'button')
+  assert.notEqual(find(main, rowWith('无线调试'))?.type, 'button')
+})
+
+test('连接前重读授权，撤权后即使页面尚未刷新也不发起连接', () => {
+  const calls = []
+  let enabled = true
+  const { renderSettings } = setup({
+    settings: { phoneAuth: true, phoneControl: { enabled: true } },
+    bridge: {
+      phoneGrants: () => JSON.stringify({ enabled, groups: [], apps: [] }),
+      connectPhone: () => calls.push('connect'),
+    },
+  })
+  const main = renderSettings()
+  enabled = false
+  find(main, rowWith('手机操作')).props.onClick()
+  assert.deepEqual(calls, [])
+  assert.ok(find(renderSettings(), element => element.props['data-deck-phone-panel'] === ''))
+})
+
 const completed = await Promise.all(results)
 const failed = completed.filter(result => !result.ok)
 console.log(JSON.stringify({ total: completed.length, failed: failed.length, results: completed }, null, 2))
