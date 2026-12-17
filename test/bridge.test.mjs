@@ -190,14 +190,16 @@ function test(name, fn) {
   })())
 }
 
-test('只注册一个 settings.section，nav 叫 Deck 设置', () => {
+test('设置分区仍叫 Deck 设置，并注册 CUA 应用授权 composer', () => {
   const { state } = setup()
-  assert.equal(state.injected, 'settings.section')
-  assert.equal(state.registrations.length, 1)
-  assert.equal(state.registrations[0].spec.name, 'settings.section')
-  assert.equal(state.registrations[0].spec.id, 'app')
-  assert.equal(state.registrations[0].spec.order, -100)
-  assert.equal(state.registrations[0].spec.label(), 'Deck 设置')
+  const sections = state.registrations.filter(({ spec }) => spec.name === 'settings.section')
+  assert.equal(sections.length, 1)
+  assert.equal(sections[0].spec.id, 'app')
+  assert.equal(sections[0].spec.order, -100)
+  assert.equal(sections[0].spec.label(), 'Deck 设置')
+  const composer = state.registrations.find(({ spec }) => spec.name === 'conversation.composer')
+  assert.ok(composer, 'cua 应用授权需要接管 conversation.composer')
+  assert.equal(composer.spec.priority, -1)
 })
 
 test('不安装 DeckShellNav（导航归 dsh-deck-touch）', () => {
@@ -253,14 +255,18 @@ const permissionGroups = [
   ] },
 ]
 
-test('设置内容按 v4 的五个分区排列，侧栏保留 Deck 设置名称', () => {
+test('设置内容按 v4 的分区排列，侧栏保留 Deck 设置名称', () => {
   const { state } = setup({ settings: { host: { alive: true }, permissionGroups } })
   const tree = render(state.registrations[0].component())
   const labels = texts(tree)
   assert.equal(tree.children[0].children[0].type, 'h3')
   assert.equal(labels.includes('Deck 设置'), false)
-  for (const label of ['连接', '通知与后台任务', '手机预览与操控', '能力', '诊断与关于']) {
+  for (const label of ['连接', '通知与后台任务', '手机预览与操控', '诊断与关于']) {
     assert.ok(labels.includes(label), `缺少 ${label}`)
+  }
+  assert.equal(labels.includes('能力'), false, '主设置页不再保留能力分组')
+  for (const label of ['画中画', 'Teach', '无障碍']) {
+    assert.equal(find(tree, rowWith(label)), undefined, `设置页不应再显示 ${label}`)
   }
   // v4 去重：按需权限不再单独成组，主页面只留与连接/预览相关的行。
   assert.equal(labels.includes('按需权限'), false)
@@ -345,7 +351,7 @@ test('主页权限行整行可点并走 openPermissionTarget，手机助手只�
     },
   })
   const tree = render(state.registrations[0].component())
-  const clickable = [['通知', 'notifications'], ['不限制电池用量', 'battery'], ['无障碍', 'accessibility']]
+  const clickable = [['通知', 'notifications'], ['不限制电池用量', 'battery']]
   for (const [label, key] of clickable) {
     const row = find(tree, rowWith(label))
     assert.ok(row, `缺少 ${label}`)
@@ -353,7 +359,8 @@ test('主页权限行整行可点并走 openPermissionTarget，手机助手只�
     assert.ok(texts(row).includes(rows.find(item => item.key === key).status), '状态用文案')
     row.props.onClick()
   }
-  assert.deepEqual(opened, ['notifications', 'battery', 'accessibility'])
+  assert.deepEqual(opened, ['notifications', 'battery'])
+  assert.equal(find(tree, rowWith('无障碍')), undefined, '无障碍入口已移除')
   // 悬浮窗行走面板 B，不直接跳系统页；手机助手只读，说明就地展开。
   assert.equal(find(tree, rowWith('悬浮窗设置')).type, 'button')
   const helper = find(tree, rowWith('手机助手'))
@@ -444,14 +451,13 @@ test('旧版 APK 没有 phoneAuth：不显示手机操作/无线调试入口，S
   assert.equal(shizuku.type, 'div', '没有授权动作时 Shizuku 行不可点')
 })
 
-test('悬浮窗面板三个开关 + 悬浮窗权限行，写入成功后才更新', () => {
+test('悬浮窗面板三个开关，写入成功后才更新', () => {
   const calls = []
   const { renderSettings } = setup({
     settings: { floatingVisible: true, previewVisible: true, previewAutoHide: true },
     bridge: {
       setFloatingPreference(key, value) { calls.push([key, value]); return true },
       setPreviewAutoHide(value) { calls.push(['previewAutoHide', value]) },
-      openPermissionTarget(key) { calls.push([key]); return true },
     },
   })
   find(renderSettings(), rowWith('悬浮窗设置')).props.onClick()
@@ -463,8 +469,8 @@ test('悬浮窗面板三个开关 + 悬浮窗权限行，写入成功后才更�
     toggle().props.onClick()
     assert.equal(toggle().props['aria-checked'], false)
   }
-  find(modal(), rowWith('悬浮窗权限')).props.onClick()
-  assert.deepEqual(calls, [['floatingVisible', false], ['previewVisible', false], ['previewAutoHide', false], ['overlay']])
+  assert.equal(find(modal(), rowWith('悬浮窗权限')), undefined, '悬浮窗设置里不再显示权限入口')
+  assert.deepEqual(calls, [['floatingVisible', false], ['previewVisible', false], ['previewAutoHide', false]])
 })
 
 test('音量键熄屏读取原生开关，写入成功后才更新', () => {
@@ -827,9 +833,10 @@ test('主页按 key 取 phoneStatus() 状态；按需权限只在应用列表里
   const { state } = setup({ settings: {}, bridge: { phoneStatus: () => JSON.stringify({ rows }) } })
   const tree = render(state.registrations[0].component())
   const labels = texts(tree)
-  for (const label of ['通知', '不限制电池用量', '无障碍', '手机助手', '悬浮窗设置']) {
+  for (const label of ['通知', '不限制电池用量', '手机助手', '悬浮窗设置']) {
     assert.ok(labels.includes(label), `缺少 ${label}`)
   }
+  assert.equal(find(tree, rowWith('无障碍')), undefined, '无障碍入口已移除')
   assert.equal(find(tree, rowWith('悬浮窗设置')).type, 'button', 'overlay 行打开面板 B')
   assert.equal(find(tree, rowWith('悬浮窗设置')).children[1] !== undefined, true)
   // 按需权限（相机/应用列表）不在主页，避免重复入口。
@@ -1372,6 +1379,70 @@ test('连接前重读授权，撤权后即使页面尚未刷新也不发起连�
   find(main, rowWith('手机操作')).props.onClick()
   assert.deepEqual(calls, [])
   assert.ok(find(renderSettings(), element => element.props['data-deck-phone-panel'] === ''))
+})
+
+test('CUA 应用授权问题由 Deck 接管并渲染原生审批卡', async () => {
+  const { state } = setup({ document: { documentElement: { lang: 'zh-CN' } } })
+  const registration = state.registrations.find(({ spec }) => spec.name === 'conversation.composer')
+  assert.ok(registration, '需要 conversation.composer 注册')
+  const { spec, component } = registration
+  const answers = []
+  let closed = false
+  const pending = {
+    kind: 'question',
+    key: 'question:42',
+    questions: [{
+      id: 'cua-app-access',
+      question: 'Allow computer use to launch if needed, read, capture, and control 支付宝?',
+      detail: 'Once allowed, the agent can view and operate this app.',
+      intent: {
+        kind: 'approval',
+        approve: 'Allow for this session',
+        reject: 'Deny',
+        remember: { approve: 'Always allow', reject: 'Always deny' },
+        subject: { name: '支付宝' },
+        display: {
+          question: { en: 'Allow agent?', zh: '允许智能体自动操作此应用吗？' },
+          detail: { en: 'Once allowed...', zh: '允许后，智能体将能够查看并操作此应用。' },
+          approve: { en: 'Allow for this session', zh: '本会话允许' },
+        },
+      },
+    }],
+    snapshot: () => ({ channel: closed ? 'none' : 'rpc', closed }),
+    answer: async payload => { answers.push(payload) },
+  }
+  const notCua = { ...pending, questions: [{ ...pending.questions[0], id: 'ask-question' }] }
+  assert.equal(spec.select({ pendingInteraction: notCua }), null, '普通 ask_user 问题不接管')
+  assert.equal(spec.select({ pendingInteraction: { ...pending, kind: 'approval' } }), null)
+  const matched = spec.select({ pendingInteraction: pending })
+  assert.ok(matched)
+  const cards = []
+  const renderFactorySlot = (name, input) => {
+    cards.push({ name, input })
+    return { type: 'div', props: { 'data-ui': 'approval-card', 'data-slot': name }, children: [input.title] }
+  }
+  const tree = render(component({ matched, renderFactorySlot }))
+  assert.ok(find(tree, element => element.props['data-deck-cua-approval'] === ''))
+  const card = cards.at(-1)
+  assert.equal(card.name, 'conversation.approval.card', '必须渲染 DSH 原生审批卡')
+  assert.equal(card.input.title, '允许智能体自动操作此应用吗？')
+  assert.equal(card.input.description, '允许后，智能体将能够查看并操作此应用。')
+  assert.equal(card.input.allowLabel, '本会话允许')
+  assert.equal(card.input.warning.label, '风险提示')
+  assert.equal(card.input.subject.name, '支付宝')
+  assert.equal(card.input.canAnswer(), true)
+  await card.input.onAllow()
+  await card.input.onReject()
+  await card.input.remember.onAllow()
+  await card.input.remember.onReject()
+  assert.deepEqual(JSON.parse(JSON.stringify(answers)), [
+    { answers: [{ id: 'cua-app-access', selected: ['Allow for this session'] }] },
+    { answers: [{ id: 'cua-app-access', selected: ['Deny'] }] },
+    { answers: [{ id: 'cua-app-access', selected: ['Always allow'] }] },
+    { answers: [{ id: 'cua-app-access', selected: ['Always deny'] }] },
+  ])
+  closed = true
+  assert.equal(card.input.canAnswer(), false, '关闭的问题不能再回答')
 })
 
 const completed = await Promise.all(results)

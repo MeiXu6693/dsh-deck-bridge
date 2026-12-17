@@ -1,14 +1,15 @@
 # Android Use 组合包
 
-`dsh-deck-bridge` 是 Android Use 的 DSH 组合包（bundle）。DSH 插件页只显示一个「Android Use」条目，详情里是三个独立插件行：
+`dsh-deck-bridge` 是 Android Use 的 DSH 组合包（bundle）。DSH 插件页只显示一个「Android Use」条目，详情里是四个独立插件行（旧 Phone 默认停用）：
 
 | 组件包 | 职责 |
 |---|---|
 | `dsh-deck-bridge` | Deck 设置页与接管/授权卡片 |
 | `dsh-deck-touch` | WebShell 触控导航 |
 | `dsh-cua-android` | Android Use 的 Computer Use 提供方与 Deck 手机工具桥接 |
+| `dsh-deck-phone` | 可选旧手机工具；默认停用，供回退使用 |
 
-三个组件仍是独立仓库、独立版本、独立发版。组合包只做组装，不复制它们的源码。旧 `dsh-deck-phone` 不再随本组合包装配；需要回退时安装上一版组合包。每一行都可以在 DSH 插件详情里单独启停。
+四个组件仍是独立仓库、独立版本、独立发版。组合包只做组装，不复制它们的源码。Android Use 管理设备租约和接管入口，旧 Phone 同时启用会与它争用同一会话；因此旧 Phone 默认停用。需要回退时先停用 CUA，再启用旧 Phone 并重载。每一行都可以在 DSH 插件详情里单独启停。
 
 ## 设置页
 
@@ -26,12 +27,12 @@
 
 - `package.json` 的 `dependencies` 写上组件包：DSH 据此把 `cordis.patch.yml` 里 `insert` 的行重绑到本包目录解析；
 - `bundleDependencies` 也写上组件包：npm 发布时把组件打进本包的 `node_modules/`，离线安装也能解析；
-- `cordis.patch.yml` 用 `insert` 列出三行，插件页就能在一个组合包详情里逐行启停；
+- `cordis.patch.yml` 用 `insert` 列出四行，插件页就能在一个组合包详情里逐行启停；
 - 组件包不要再作为 profile 的顶层依赖安装，否则插件列表会多出同名条目。
 
 ## 本地暂存与发布
 
-联调时锁定 `dsh-cua-android` 的 GitHub 提交，安装时由 npm 校验归档的 SHA-512。发布组合包前，将依赖改为 npm 上正式发布的精确版本，重新生成锁文件并复核打包内容。
+联调时锁定 `dsh-cua-android` 的 GitHub 提交，安装时由 npm 校验归档的 SHA-512。发布组合包前，将依赖改为 npm 上正式发布的精确版本，重新生成锁文件并复核打包内容。需要验证尚未发布的本地组件时，在独立暂存目录中使用本地 `npm pack` 产物和临时锁文件；仓库清单不得写入机器绝对路径。
 
 ## 开发与发布
 
