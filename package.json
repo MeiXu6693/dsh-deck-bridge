@@ -57,7 +57,7 @@
   ],
   "dependencies": {
     "dsh-deck-touch": "0.2.6",
-    "dsh-cua-android": "https://codeload.github.com/MeiXu6693/dsh-cua-android/tar.gz/df4bf23201cb92d72624a9f3607ed858cd29b716",
+    "dsh-cua-android": "https://codeload.github.com/MeiXu6693/dsh-cua-android/tar.gz/25c13ec61fe1043aabc5c8c39c0f4ea3439191f1",
     "dsh-deck-phone": "0.2.0"
   },
   "bundleDependencies": [
