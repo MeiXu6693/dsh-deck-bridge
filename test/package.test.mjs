@@ -50,6 +50,7 @@ test('组合包装配 Bridge、Touch、Android Use 三个启用组件和默认�
     const section = patch.split(new RegExp(`^    - id: ${name}$`, 'm'))[1] ?? ''
     return !/^      disabled: true$/m.test(section.split(/^    - /m)[0])
   })
+  assert.match(readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), /name: dsh-cua-android\n\s+inject: \[cuaEnabled, deckPhoneBridge\]/)
   assert.deepEqual(enabledDeviceProviders, ['dsh-cua-android'], 'only one device provider may own leases/handoff')
   for (const lang of ['en', 'zh']) {
     assert.equal(
@@ -65,6 +66,7 @@ test('发布归档带齐 Bridge、Touch、Android Use 与旧 Phone 组件', () =
   for (const expected of ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js']) {
     assert.ok(paths.has(expected), expected)
   }
+  assert.ok(paths.has('scripts/build-client.mjs'), '客户端 Remote 构建脚本应随仓库交付')
   for (const name of manifest.bundleDependencies) {
     const relative = 'node_modules/' + name + '/package.json'
     assert.ok(paths.has(relative), relative)
@@ -82,4 +84,16 @@ test('发布归档带齐 Bridge、Touch、Android Use 与旧 Phone 组件', () =
   const lockText = readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8')
   assert.doesNotMatch(lockText, /\/(?:home|workspace|Users)\//, 'lockfile must not contain machine paths')
   assert.ok(lockText.includes('dsh-deck-phone'), 'lockfile should include the optional old phone')
+})
+
+test('浏览器产物内置官方 CUA Remote，不含手写占位或本机绝对路径', () => {
+  const client = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const start = client.indexOf('// <deck:cua-remote>')
+  const end = client.indexOf('// </deck:cua-remote>', start)
+  assert.ok(start >= 0 && end > start, '缺少 Remote 生成块')
+  const block = client.slice(start, end)
+  assert.ok(block.includes('TYPERT_REMOTE'), '生成块应来自官方 remote 导出')
+  assert.ok(block.includes('require("zod")'), '应复用宿主共享的 zod')
+  assert.doesNotMatch(block, /runtime-check|\/home\/|\/Users\//, '生成内容不能固化本机路径')
+  assert.doesNotMatch(client, /CUA remote bundle is missing/, '不应保留没有 Remote 的占位实现')
 })

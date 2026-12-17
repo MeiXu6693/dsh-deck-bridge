@@ -17,9 +17,22 @@
 
 ## 手机连接与授权
 
-「手机连接」管理控制开关、能力和应用授权。「手机操作」在用户打开手机控制后才连接助手，也可展开「连接方式」选择 Shizuku 或无线调试。每次连接前重读授权，状态未知或已关闭时只显示设置面板。旧客户端没有提供的操作不会显示为可用按钮。`hand_to_user` 接管卡片沿用原来的独立取消与用户等待。
+「手机连接」管理设备开关，「已保存的应用权限」直接读取官方 cuaAccess 接口。DSH 负责首次使用提示和按应用授权。未记住的拒绝只影响本次请求。对已保存的决定点「再次询问」会恢复询问，不会自动授权，也不会打断已获准的会话。「手机操作」在用户打开手机控制后才连接助手，也可展开「连接方式」选择 Shizuku 或无线调试。每次连接前重读授权，状态未知或已关闭时只显示设置面板。旧客户端没有提供的操作不会显示为可用按钮。`hand_to_user` 接管卡片沿用原来的独立取消与用户等待。
 
 无线调试首次配对时，在系统中选择「使用配对码配对设备」，保持弹窗打开。若没有自动识别，请在 Deck 通知中输入六位码。配对端口和之后的连接端口由 Deck 分别查找，插件不收集配对码、IP 或端口。
+
+官方 `ui-cua` 宿主入口在 Android 上只保留配置与授权逻辑，不再加载桌面客户端。Bridge 在 `remote.cuaAccess` 尚未挂载时通过公开的 `ctx.remote.$mount` 挂载与宿主同版本的 `@deepseek-ai/dsh-cua/remote`，在 Deck 设置中提供「自动电脑操作」profile 开关，并通过 `conversation.composer` 呈现官方首次使用说明和应用授权问题。回答仍提交到原提问的选项标签，授权存储和超时由 DSH 宿主负责。
+
+### 客户端 Remote 构建
+
+`lib/client.js` 中 `<deck:cua-remote>` 标记之间的内容由脚本从官方导出的 Remote 定义生成，不手抄 Typert schema，也不修改生成文件。恢复或升级宿主 `@deepseek-ai/dsh-cua` 后，用该宿主版本的 Remote 入口重新生成：
+
+```sh
+DSH_CUA_REMOTE=/path/to/node_modules/@deepseek-ai/dsh-cua/lib/typert.remote-client.js \
+ESBUILD_BIN=/path/to/esbuild npm run build:client
+```
+
+生成时保持 `zod` 为外部依赖以复用浏览器共享模块表；其余只引入官方导出。`npm test` 会检查生成块存在且没有旧的占位实现。
 
 ## 组合方式
 

@@ -5,6 +5,7 @@
       name: dsh-deck-touch
     - id: dsh-cua-android
       name: dsh-cua-android
+      inject: [cuaEnabled, deckPhoneBridge]
     - id: dsh-deck-phone
       name: dsh-deck-phone
       disabled: true
