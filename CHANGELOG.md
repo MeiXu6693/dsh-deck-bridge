@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.6.1
+
+- 组合包附带旧 `dsh-deck-phone`，但默认停用；Android Use 仍独占设备租约和接管入口，回退时先停用 CUA 再启用旧 Phone。
+- 本地验收可使用独立暂存目录和本地打包的组件；仓库依赖规格不写入机器路径。
+
 ## 0.6.0
 
 - 组合包更名为 Android Use，中英文 `meta.title` 均为 `Android Use`，仅装配 `dsh-deck-bridge`、`dsh-deck-touch`、`dsh-cua-android` 三个独立插件。

@@ -25,7 +25,7 @@ function pack(args) {
 // DSH 的组合包机制：一个带 dsh.bundle.patch 的包，patch 用 insert 列出各组件行，
 // 组件包写进 dependencies（DSH 据此把行重绑到本包目录）、再写进 bundleDependencies
 // （npm 据此把组件打进发布包），插件列表里就只出现一个组合包、详情里是这些行。
-test('组合包只装配 Bridge、Touch 与 dsh-cua-android 三个独立插件', () => {
+test('组合包装配 Bridge、Touch、Android Use 三个启用组件和默认停用的旧 Phone', () => {
   const patch = readFileSync(new URL('../' + manifest.dsh.bundle.patch, import.meta.url), 'utf8')
   const ids = [...patch.matchAll(/^ +- id: (\S+)$/gm)].map(([, id]) => id)
   const names = [...patch.matchAll(/^ +name: (\S+)$/gm)].map(([, name]) => name)
@@ -33,16 +33,24 @@ test('组合包只装配 Bridge、Touch 与 dsh-cua-android 三个独立插件',
 
   assert.deepEqual(ids, [manifest.name, ...components])
   assert.deepEqual(names, [manifest.name, ...components])
-  assert.deepEqual([...components], ['dsh-deck-touch', 'dsh-cua-android'])
-  assert.equal(patch.includes('dsh-deck-phone'), false, '不装配旧 Phone 工具')
-  assert.equal(Object.hasOwn(manifest.dependencies, 'dsh-deck-phone'), false)
+  assert.deepEqual([...components], ['dsh-deck-touch', 'dsh-cua-android', 'dsh-deck-phone'])
+  assert.equal(Object.hasOwn(manifest.dependencies, 'dsh-deck-phone'), true)
   // 组件必须是 dependencies，否则 DSH 不会把 insert 行重绑到组合包的目录。
   assert.deepEqual([...components].sort(), Object.keys(manifest.dependencies).sort())
-  for (const component of components) {
+  for (const component of components.filter(name => name !== 'dsh-deck-phone')) {
     const section = patch.split(new RegExp(`^    - id: ${component}$`, 'm'))[1] ?? ''
     assert.ok(section, 'missing row ' + component)
     assert.doesNotMatch(section.split(/^    - /m)[0], /^      disabled: true$/m)
   }
+  const phone = patch.split(/^    - id: dsh-deck-phone$/m)[1] ?? ''
+  assert.ok(phone, 'missing phone row')
+  assert.match(phone.split(/^    - /m)[0], /^      disabled: true$/m)
+  const enabledDeviceProviders = components.filter(name =>
+    name === 'dsh-cua-android' || name === 'dsh-deck-phone').filter(name => {
+    const section = patch.split(new RegExp(`^    - id: ${name}$`, 'm'))[1] ?? ''
+    return !/^      disabled: true$/m.test(section.split(/^    - /m)[0])
+  })
+  assert.deepEqual(enabledDeviceProviders, ['dsh-cua-android'], 'only one device provider may own leases/handoff')
   for (const lang of ['en', 'zh']) {
     assert.equal(
       JSON.parse(readFileSync(new URL(`../locale/${lang}.json`, import.meta.url), 'utf8')).meta.title,
@@ -51,7 +59,7 @@ test('组合包只装配 Bridge、Touch 与 dsh-cua-android 三个独立插件',
   }
 })
 
-test('发布归档带齐 Bridge、Touch 与 Android Use 组件', () => {
+test('发布归档带齐 Bridge、Touch、Android Use 与旧 Phone 组件', () => {
   const packInfo = pack(['--dry-run'])
   const paths = new Set(packInfo.files.map(file => file.path))
   for (const expected of ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js']) {
@@ -73,5 +81,5 @@ test('发布归档带齐 Bridge、Touch 与 Android Use 组件', () => {
   }
   const lockText = readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8')
   assert.doesNotMatch(lockText, /\/(?:home|workspace|Users)\//, 'lockfile must not contain machine paths')
-  assert.equal(lockText.includes('dsh-deck-phone'), false, 'lockfile should not contain old phone')
+  assert.ok(lockText.includes('dsh-deck-phone'), 'lockfile should include the optional old phone')
 })

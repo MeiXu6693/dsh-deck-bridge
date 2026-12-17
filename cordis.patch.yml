@@ -5,3 +5,6 @@
       name: dsh-deck-touch
     - id: dsh-cua-android
       name: dsh-cua-android
+    - id: dsh-deck-phone
+      name: dsh-deck-phone
+      disabled: true
