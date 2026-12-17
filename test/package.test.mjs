@@ -1,16 +1,31 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { test } from 'node:test'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
+function pack(args) {
+  const cache = mkdtempSync(join(root, 'node_modules', '.pack-cache-'))
+  try {
+    const [output] = JSON.parse(execFileSync('npm', ['pack', ...args, '--json'], {
+      cwd: root,
+      env: { ...process.env, npm_config_cache: cache },
+      encoding: 'utf8',
+    }))
+    return output
+  } finally {
+    rmSync(cache, { recursive: true, force: true })
+  }
+}
+
 // DSH 的组合包机制：一个带 dsh.bundle.patch 的包，patch 用 insert 列出各组件行，
 // 组件包写进 dependencies（DSH 据此把行重绑到本包目录）、再写进 bundleDependencies
 // （npm 据此把组件打进发布包），插件列表里就只出现一个组合包、详情里是这些行。
-test('组合包把三个独立插件合成一个 bundle 条目', () => {
+test('组合包只装配 Bridge、Touch 与 dsh-cua-android 三个独立插件', () => {
   const patch = readFileSync(new URL('../' + manifest.dsh.bundle.patch, import.meta.url), 'utf8')
   const ids = [...patch.matchAll(/^ +- id: (\S+)$/gm)].map(([, id]) => id)
   const names = [...patch.matchAll(/^ +name: (\S+)$/gm)].map(([, name]) => name)
@@ -18,18 +33,27 @@ test('组合包把三个独立插件合成一个 bundle 条目', () => {
 
   assert.deepEqual(ids, [manifest.name, ...components])
   assert.deepEqual(names, [manifest.name, ...components])
+  assert.deepEqual([...components], ['dsh-deck-touch', 'dsh-cua-android'])
+  assert.equal(patch.includes('dsh-deck-phone'), false, '不装配旧 Phone 工具')
+  assert.equal(Object.hasOwn(manifest.dependencies, 'dsh-deck-phone'), false)
   // 组件必须是 dependencies，否则 DSH 不会把 insert 行重绑到组合包的目录。
   assert.deepEqual([...components].sort(), Object.keys(manifest.dependencies).sort())
-
-  // 手机控制默认开启，用户可以在组合包详情里单独关掉。
-  const phone = patch.split(/^    - id: dsh-deck-phone$/m)[1] ?? ''
-  assert.ok(phone, 'missing phone row')
-  assert.doesNotMatch(phone, /^      disabled: true$/m)
+  for (const component of components) {
+    const section = patch.split(new RegExp(`^    - id: ${component}$`, 'm'))[1] ?? ''
+    assert.ok(section, 'missing row ' + component)
+    assert.doesNotMatch(section.split(/^    - /m)[0], /^      disabled: true$/m)
+  }
+  for (const lang of ['en', 'zh']) {
+    assert.equal(
+      JSON.parse(readFileSync(new URL(`../locale/${lang}.json`, import.meta.url), 'utf8')).meta.title,
+      'Android Use',
+    )
+  }
 })
 
-test('发布归档带齐三个组件，版本与 dependencies 一致', () => {
-  const [pack] = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: root }))
-  const paths = new Set(pack.files.map(file => file.path))
+test('发布归档带齐 Bridge、Touch 与 Android Use 组件', () => {
+  const packInfo = pack(['--dry-run'])
+  const paths = new Set(packInfo.files.map(file => file.path))
   for (const expected of ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js']) {
     assert.ok(paths.has(expected), expected)
   }
@@ -37,6 +61,17 @@ test('发布归档带齐三个组件，版本与 dependencies 一致', () => {
     const relative = 'node_modules/' + name + '/package.json'
     assert.ok(paths.has(relative), relative)
     const child = JSON.parse(readFileSync(new URL('../' + relative, import.meta.url), 'utf8'))
-    assert.equal(child.version, manifest.dependencies[name], name)
+    const spec = manifest.dependencies[name]
+    if (name === 'dsh-cua-android' && spec.startsWith('https:')) {
+      assert.match(spec, /^https:\/\/codeload\.github\.com\/MeiXu6693\/dsh-cua-android\/tar\.gz\/[a-f0-9]{40}$/)
+      assert.equal(child.name, name)
+      assert.equal(child.version, '0.1.0')
+    } else {
+      assert.equal(child.version, spec, name)
+    }
+    assert.ok(paths.has('node_modules/' + name + '/lib/index.js') || paths.has('node_modules/' + name + '/lib/client.js'), name)
   }
+  const lockText = readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8')
+  assert.doesNotMatch(lockText, /\/(?:home|workspace|Users)\//, 'lockfile must not contain machine paths')
+  assert.equal(lockText.includes('dsh-deck-phone'), false, 'lockfile should not contain old phone')
 })

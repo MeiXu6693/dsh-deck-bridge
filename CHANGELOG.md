@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.6.0
+
+- 组合包更名为 Android Use，中英文 `meta.title` 均为 `Android Use`，仅装配 `dsh-deck-bridge`、`dsh-deck-touch`、`dsh-cua-android` 三个独立插件。
+- 手机控制改用 `dsh-cua-android` 提供方，保留设置页、Touch、接管卡片与授权流程；不再装配旧 `dsh-deck-phone`，需要回退时使用上一版组合包。
+- 本地联调锁定 Android 提供方的 GitHub 提交，发布前需改为已发布的精确版本并重新生成锁文件。
+
 ## 0.5.5
 
 - 音量键熄屏设置只保留一个总开关：移除「熄屏方案」选择和「只在手机控制任务里生效」的说明；关闭后音量键照常调音量。

@@ -1,7 +1,7 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.5.5",
-  "description": "DSH Deck bundle: Deck settings, touch navigation, and phone control",
+  "version": "0.6.0",
+  "description": "DSH Deck bundle: Deck settings, touch navigation, and Android Use",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -56,11 +56,11 @@
     "android"
   ],
   "dependencies": {
-    "dsh-deck-phone": "0.2.0",
+    "dsh-cua-android": "https://codeload.github.com/MeiXu6693/dsh-cua-android/tar.gz/df4bf23201cb92d72624a9f3607ed858cd29b716",
     "dsh-deck-touch": "0.2.6"
   },
   "bundleDependencies": [
     "dsh-deck-touch",
-    "dsh-deck-phone"
+    "dsh-cua-android"
   ]
 }
