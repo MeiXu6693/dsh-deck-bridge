@@ -3,5 +3,5 @@
       name: dsh-deck-bridge
     - id: dsh-deck-touch
       name: dsh-deck-touch
-    - id: dsh-deck-phone
-      name: dsh-deck-phone
+    - id: dsh-cua-android
+      name: dsh-cua-android
