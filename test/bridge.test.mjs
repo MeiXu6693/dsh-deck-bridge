@@ -110,6 +110,7 @@ function setup(options = {}) {
     clearInterval: options.clearInterval ?? (() => {}),
     DeckSettingsDocumentBridge: options.documentBridge,
     DeckPhoneHandoffBridge: options.handoffBridge,
+    DeckPreviewSessions: options.previewSessions,
   }
   if (options.settings !== undefined || options.bridge) {
     window.DeckShellBridge = {
@@ -475,6 +476,50 @@ test('悬浮窗面板三个开关，写入成功后才更新', () => {
   }
   assert.equal(find(modal(), rowWith('悬浮窗权限')), undefined, '悬浮窗设置里不再显示权限入口')
   assert.deepEqual(calls, [['floatingVisible', false], ['previewVisible', false], ['previewAutoHide', false]])
+})
+
+test('副屏预览把 DSH 会话运行状态上报给原生', () => {
+  const posted = []
+  const listeners = []
+  const cleanups = []
+  let snapshot = {
+    phase: 'ready',
+    ids: ['s1', 's2'],
+    byId: { s1: { running: true }, s2: { running: false } },
+  }
+  setup({
+    previewSessions: { postMessage(value) { posted.push(JSON.parse(value)) } },
+    context: {
+      effect(effect) {
+        const stop = effect()
+        if (typeof stop === 'function') cleanups.push(stop)
+      },
+      sessions: {
+        list: {
+          getSnapshot: () => snapshot,
+          subscribe(listener) {
+            listeners.push(listener)
+            return () => {
+              const index = listeners.indexOf(listener)
+              if (index >= 0) listeners.splice(index, 1)
+            }
+          },
+        },
+      },
+    },
+  })
+  assert.deepEqual(posted, [{ active: ['s1'] }])
+  snapshot = {
+    phase: 'ready',
+    ids: ['s1', 's2'],
+    byId: { s1: { running: false }, s2: { running: true } },
+  }
+  listeners.slice().forEach(listener => listener())
+  assert.deepEqual(posted, [{ active: ['s1'] }, { active: ['s2'] }])
+  listeners.slice().forEach(listener => listener())
+  assert.equal(posted.length, 2, '运行状态未变化时不重复上报')
+  cleanups.forEach(stop => stop())
+  assert.equal(listeners.length, 0, '卸载后取消会话订阅')
 })
 
 test('音量键熄屏读取原生开关，写入成功后才更新', () => {

@@ -75,9 +75,14 @@ test('发布归档带齐 Bridge、Touch、Android Use 与旧 Phone 组件', () =
     if (name === 'dsh-cua-android' && spec.startsWith('https:')) {
       assert.match(spec, /^https:\/\/codeload\.github\.com\/MeiXu6693\/dsh-cua-android\/tar\.gz\/[a-f0-9]{40}$/)
       assert.equal(child.name, name)
-      assert.equal(child.version, '0.1.1')
-      for (const file of ['target-state.js', 'target-policy.js']) {
-        assert.ok(paths.has('node_modules/' + name + '/lib/cua/' + file))
+      assert.equal(child.version, '0.1.2')
+      const base = 'node_modules/' + name + '/lib/'
+      for (const file of ['channel', 'guidance', 'input', 'observation', 'operations', 'provider']) {
+        assert.ok(paths.has(base + 'cua/' + file + '.js'), file)
+      }
+      assert.ok(paths.has(base + 'transport.js'))
+      for (const obsolete of ['target-state.js', 'target-policy.js']) {
+        assert.ok(!paths.has(base + 'cua/' + obsolete), obsolete)
       }
     } else {
       assert.equal(child.version, spec, name)
