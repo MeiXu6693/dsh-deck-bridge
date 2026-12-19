@@ -480,6 +480,7 @@ test('悬浮窗面板三个开关，写入成功后才更新', () => {
 })
 
 function voiceFixture(options = {}) {
+  const serviceEffects = []
   const events = [], replies = [], inserted = [], calls = []
   const catalog = { selection: { providerId: 'local', language: 'zh' }, maxDurationSeconds: 60, maxAudioBytes: 4000000,
     providers: [{ id: 'local', preparation: { phase: 'ready' } }] }
@@ -495,7 +496,7 @@ function voiceFixture(options = {}) {
     effects: true,
     previewSessions: { postMessage: raw => events.push(JSON.parse(raw)) },
     previewVoice: { postMessage: raw => replies.push(JSON.parse(raw)) },
-    context: { inject(keys, bind) {
+    context: { sessions: options.sessions, effect(cb) { const cleanup = cb(); if (cleanup) serviceEffects.push(cleanup) }, inject(keys, bind) {
       if (!options.disabled && keys.includes('remote.speech')) bind({ remote: { speech }, effect: callback => callback() })
     } },
   })
@@ -515,7 +516,7 @@ function voiceFixture(options = {}) {
     for (const handler of state.listeners.message || []) handler({ data, isTrusted: true, source: null, ...event })
     await new Promise(resolve => setImmediate(resolve))
   }
-  return { state, events, replies, inserted, calls, send, catalog, renderVoice, close: () => state.effects.forEach(f => f()) }
+  return { state, events, replies, inserted, calls, send, catalog, renderVoice, close: () => [...state.effects, ...serviceEffects].forEach(f => f()) }
 }
 
 test('长按语音只插入原会话的草稿一次', async () => {
@@ -605,6 +606,105 @@ test('空结果和识别失败不改输入框也不重试', async () => {
     v.close()
   }
 })
+function reviewFixture(rows, options = {}) {
+  const sent = [], created = [], released = []
+  const sessions = {
+    list: { getSnapshot: () => ({ phase: options.phase || 'ready', ids: Object.keys(rows), byId: rows }) },
+    async create(request) {
+      created.push(request.workspaceId)
+      rows.fresh = { running: false, blank: true }
+      return 'fresh'
+    },
+    retain(id) {
+      return {
+        ready: Promise.resolve({ sessionId: id, session: {
+          prompt: async (content, mode) => {
+            sent.push([id, content[0].text, mode])
+            if (options.fail) throw Error('offline')
+            return { ok: true }
+          },
+        }}),
+        release: () => released.push(id),
+      }
+    },
+  }
+  const v = voiceFixture({ sessions, disabled: options.disabled })
+  const command = (action, extra) => v.send(action, {
+    type: 'deck-voice-review', capsule: !options.bubble, session: options.session ?? 'alpha', ...extra,
+  })
+  async function preview() {
+    await command('begin')
+    if (v.replies.at(-1)?.status !== 'ready') return v.replies.at(-1)
+    await command('audio', { chunk: 'UklGRg==' })
+    await command('finish')
+    return v.replies.at(-1)
+  }
+  return { ...v, sent, created, released, command, preview }
+}
+test('浮窗预览仅展示，确认后只向唯一运行会话排队一次，不读写当前草稿', async () => {
+  const v = reviewFixture({ alpha: { running: false }, work: { running: true, title: '任务' } })
+  const reply = await v.preview()
+  assert.equal(reply?.status, 'review')
+  assert.equal(reply.text, 'hello')
+  assert.deepEqual(reply.targets, ['任务'])
+  assert.deepEqual(v.inserted, [])
+  assert.equal(v.sent.length, 0)
+  await v.command('confirm', { chunk: '0', text: 'wrong' })
+  await v.command('confirm', { chunk: '0' })
+  assert.deepEqual(v.sent, [['work', 'hello', 'queue']])
+  assert.deepEqual(v.released, ['work'])
+  assert.equal(v.replies.at(-1).status, 'sent')
+  v.close()
+})
+test('仅在用户确认时新建会话，点外部不会创建，跳过子代理和空闲会话', async () => {
+  for (const dismiss of [true, false]) {
+    const v = reviewFixture({ idle: { running: false }, child: { running: true, origin: 'subagent' } }, { session: '' })
+    const reply = await v.preview()
+    assert.deepEqual(reply?.targets, [null])
+    assert.equal(v.created.length, 0)
+    if (dismiss) await v.command('cancel')
+    await v.command('confirm', { chunk: '0' })
+    assert.equal(v.created.length, dismiss ? 0 : 1)
+    assert.deepEqual(v.sent, dismiss ? [] : [['fresh', 'hello', 'queue']])
+    v.close()
+  }
+})
+test('多任务优先当前运行会话，未命中时需显式选择，副屏绝不转发到别处', async () => {
+  const rows = { work: { running: true, title: '甲' }, alpha: { running: true, title: '乙' } }
+  for (const [options, targets, choice] of [[{}, ['乙'], '0'], [{ session: 'idle' }, ['甲', '乙'], '1'], [{ bubble: true }, ['乙'], '0']]) {
+    const v = reviewFixture(rows, options)
+    assert.deepEqual((await v.preview())?.targets, targets)
+    await v.command('confirm', { chunk: choice })
+    assert.deepEqual(v.sent, [['alpha', 'hello', 'queue']])
+    v.close()
+  }
+})
+test('预览确认前已结束、目标丢失、索引越界及会话清单未就绪均不派发', async () => {
+  for (const reason of ['ended', 'missing', 'index', 'pending']) {
+    const rows = { alpha: { running: true } }
+    const v = reviewFixture(rows, { bubble: reason === 'missing', phase: reason === 'pending' ? 'pending' : 'ready' })
+    if (reason === 'missing') delete rows.alpha
+    await v.preview()
+    if (reason === 'ended') rows.alpha.running = false
+    await v.command('confirm', { chunk: reason === 'index' ? '2' : '0' })
+    assert.equal(v.sent.length + v.created.length, 0)
+    v.close()
+  }
+})
+test('断连不重放，未安装语音插件时仍返回安装提示', async () => {
+  const v = reviewFixture({ alpha: { running: true } }, { fail: true })
+  await v.preview()
+  await v.command('confirm', { chunk: '0' })
+  await v.command('confirm', { chunk: '0' })
+  assert.equal(v.sent.length, 1)
+  assert.equal(v.replies.at(-1).status, 'send-failed')
+  v.close()
+  const missing = reviewFixture({}, { disabled: true })
+  assert.equal((await missing.preview())?.status, 'disabled')
+  missing.close()
+})
+
+
 test('副屏预览把 DSH 会话运行状态上报给原生', () => {
   const posted = []
   const listeners = []
