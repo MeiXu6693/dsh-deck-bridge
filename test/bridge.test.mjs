@@ -111,6 +111,7 @@ function setup(options = {}) {
     DeckSettingsDocumentBridge: options.documentBridge,
     DeckPhoneHandoffBridge: options.handoffBridge,
     DeckPreviewSessions: options.previewSessions,
+    DeckPreviewVoiceStatus: options.previewVoice,
   }
   if (options.settings !== undefined || options.bridge) {
     window.DeckShellBridge = {
@@ -119,7 +120,7 @@ function setup(options = {}) {
     }
   }
   const sandbox = {
-    window, document: options.document, File, CustomEvent, atob,
+    window, document: options.document, File, CustomEvent, atob, AbortController,
     require(name) {
       state.requires.push(name)
       if (name === 'react') return React
@@ -478,6 +479,132 @@ test('悬浮窗面板三个开关，写入成功后才更新', () => {
   assert.deepEqual(calls, [['floatingVisible', false], ['previewVisible', false], ['previewAutoHide', false]])
 })
 
+function voiceFixture(options = {}) {
+  const events = [], replies = [], inserted = [], calls = []
+  const catalog = { selection: { providerId: 'local', language: 'zh' }, maxDurationSeconds: 60, maxAudioBytes: 4000000,
+    providers: [{ id: 'local', preparation: { phase: 'ready' } }] }
+  const speech = {
+    catalog: async () => ({ ok: true, value: catalog }),
+    transcribe: async (args, signal) => {
+      calls.push({ args, signal })
+      if (options.transcribe) return options.transcribe()
+      return { ok: true, value: { text: 'hello' } }
+    },
+  }
+  const { state, resetHooks } = setup({
+    effects: true,
+    previewSessions: { postMessage: raw => events.push(JSON.parse(raw)) },
+    previewVoice: { postMessage: raw => replies.push(JSON.parse(raw)) },
+    context: { inject(keys, bind) {
+      if (!options.disabled && keys.includes('remote.speech')) bind({ remote: { speech }, effect: callback => callback() })
+    } },
+  })
+  const slot = state.registrations.find(entry => entry.spec.id === 'deck-preview-voice')
+  assert.ok(slot, 'voice receiver missing')
+  assert.equal(slot.spec.name, 'conversation.input.dock')
+  const props = { ...slot.spec.inject('alpha'), sessionId: 'alpha', input: { phase: 'idle' },
+    inputActions: {
+      captureInsertion: () => ({ draftRev: 9 }),
+      insertText: (text, span) => { inserted.push([text, span.draftRev]); return !options.conflict },
+      submit: () => assert.fail('voice must never submit'),
+    } }
+  const renderVoice = () => { resetHooks(); return slot.component(props) }
+  renderVoice()
+  async function send(action, extra = {}, event = {}) {
+    const data = JSON.stringify({ type: 'deck-preview-voice', session: 'alpha', id: 'sample-id', action, ...extra })
+    for (const handler of state.listeners.message || []) handler({ data, isTrusted: true, source: null, ...event })
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  return { state, events, replies, inserted, calls, send, catalog, renderVoice, close: () => state.effects.forEach(f => f()) }
+}
+
+test('长按语音只插入原会话的草稿一次', async () => {
+  const v = voiceFixture()
+  assert.equal(v.events.at(-1).opened, 'alpha')
+  await v.send('begin')
+  assert.equal(v.replies.at(-1).status, 'ready')
+  await v.send('audio', { chunk: 'UklGRg==' })
+  await v.send('finish')
+  await v.send('finish')
+  assert.deepEqual(v.inserted, [['hello', 9]])
+  assert.equal(v.calls.length, 1)
+  assert.equal(v.calls[0].args.audioBase64, 'UklGRg==')
+  assert.equal(v.calls[0].args.providerId, 'local')
+  assert.equal(v.replies.at(-1).status, 'done')
+  v.close()
+  assert.equal(v.events.at(-1).closed, 'alpha')
+})
+test('拒绝其它窗口、合成消息、错会话、超限块和取消后的音频', async () => {
+  const v = voiceFixture()
+  await v.send('begin', {}, { source: {} })
+  await v.send('begin', {}, { isTrusted: false })
+  await v.send('begin', { session: 'beta' })
+  assert.equal(v.replies.length, 0)
+  await v.send('begin')
+  await v.send('audio', { chunk: 'A'.repeat(49153) })
+  assert.equal(v.replies.at(-1).status, 'invalid')
+  await v.send('begin')
+  await v.send('cancel')
+  await v.send('finish')
+  assert.equal(v.calls.length, 0)
+  v.close()
+})
+test('未启用语音和识别服务未就绪时不录音', async () => {
+  const disabled = voiceFixture({ disabled: true })
+  await disabled.send('begin')
+  assert.equal(disabled.replies.at(-1).status, 'disabled')
+  disabled.close()
+  const v = voiceFixture()
+  v.catalog.providers[0].preparation.phase = 'missing'
+  await v.send('begin')
+  assert.equal(v.replies.at(-1).status, 'unprepared')
+  v.close()
+})
+test('转写中关闭会话取消请求并丢弃迟到结果', async () => {
+  let resolve
+  const v = voiceFixture({ transcribe: () => new Promise(r => { resolve = r }) })
+  await v.send('begin')
+  await v.send('audio', { chunk: 'UklGRg==' })
+  await v.send('finish')
+  v.close()
+  assert.equal(v.calls[0].signal.aborted, true)
+  resolve({ ok: true, value: { text: 'late' } })
+  await new Promise(r => setImmediate(r))
+  assert.equal(v.inserted.length, 0)
+})
+test('识别期间草稿发生变化时保留手动插入', async () => {
+  const v = voiceFixture({ conflict: true })
+  await v.send('begin')
+  await v.send('audio', { chunk: 'UklGRg==' })
+  await v.send('finish')
+  assert.equal(v.replies.at(-1).status, 'conflict')
+  assert.ok(v.renderVoice())
+  v.close()
+})
+
+test('切换语音提供方后旧录音不会发往新服务', async () => {
+  const v = voiceFixture()
+  await v.send('begin')
+  await v.send('audio', { chunk: 'UklGRg==' })
+  v.catalog.selection.providerId = 'other'
+  await v.send('finish')
+  assert.equal(v.calls.length, 0)
+  assert.equal(v.replies.at(-1).status, 'changed')
+  v.close()
+})
+test('空结果和识别失败不改输入框也不重试', async () => {
+  for (const [answer, status] of [[{ ok: true, value: { text: ' ' } }, 'empty'],
+    [{ ok: false, error: { details: { code: 'sign-in-required' } } }, 'signin']]) {
+    const v = voiceFixture({ transcribe: () => Promise.resolve(answer) })
+    await v.send('begin')
+    await v.send('audio', { chunk: 'UklGRg==' })
+    await v.send('finish')
+    assert.equal(v.calls.length, 1)
+    assert.equal(v.inserted.length, 0)
+    assert.equal(v.replies.at(-1).status, status)
+    v.close()
+  }
+})
 test('副屏预览把 DSH 会话运行状态上报给原生', () => {
   const posted = []
   const listeners = []

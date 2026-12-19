@@ -55,3 +55,9 @@ npm test
 ```
 
 推送与 `package.json` 版本一致的 `v` 标签，GitHub Actions 会先测试，再通过 npm Trusted Publishing 发布到 npm `latest` 并创建 GitHub Release。
+
+## 悬浮窗按住说话
+
+在 DSH 插件页安装并启用官方语音输入插件 `@deepseek-ai/dsh-experimental-voice-input-bundle`，按其设置选择并准备语音识别服务。打开目标会话，长按 Deck 悬浮胶囊或正在运行的副屏预览气泡，按提示授权麦克风。看到录音提示后说话，松开将文字插入原会话草稿。首次授权后需要再次按住。
+
+桥接插件复用会话输入框和已选择的识别服务，不会安装模型、切换提供方或发送消息。若录音时编辑了草稿，可在原输入框选择「插入文字」或「放弃」。关闭原会话将取消尚未完成的转写。
