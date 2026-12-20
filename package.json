@@ -1,7 +1,7 @@
 {
   "name": "dsh-deck-bridge",
   "version": "0.6.6",
-  "description": "DSH Deck bundle: Deck settings, touch navigation, Android Use, and optional legacy phone control",
+  "description": "Android Use for DSH Deck: settings, touch navigation and the Android Computer Use provider",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -43,7 +43,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
-    "test": "node test/bridge.test.mjs && node test/package.test.mjs"
+    "test": "node scripts/build-client.mjs --check && node --test test/*.test.mjs"
   },
   "repository": {
     "type": "git",
@@ -61,12 +61,15 @@
   ],
   "dependencies": {
     "dsh-deck-touch": "0.2.6",
-    "dsh-cua-android": "https://codeload.github.com/MeiXu6693/dsh-cua-android/tar.gz/92dfa1da5c7e71b4bc41b45968cc858a2647c242",
-    "dsh-deck-phone": "0.2.0"
+    "dsh-cua-android": "https://codeload.github.com/MeiXu6693/dsh-cua-android/tar.gz/92dfa1da5c7e71b4bc41b45968cc858a2647c242"
   },
   "bundleDependencies": [
     "dsh-deck-touch",
-    "dsh-cua-android",
-    "dsh-deck-phone"
-  ]
+    "dsh-cua-android"
+  ],
+  "devDependencies": {
+    "@deepseek-ai/dsh-cua": "0.3.0-rc.4",
+    "esbuild": "0.28.2",
+    "yaml": "2.9.1"
+  }
 }

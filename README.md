@@ -1,65 +1,32 @@
 # Android Use 组合包
 
-`dsh-deck-bridge` 是 Android Use 的 DSH 组合包（bundle）。DSH 插件页只显示一个「Android Use」条目，详情里是四个独立插件行（旧 Phone 默认停用）：
+Deck 把三个可独立启停的 DSH 插件装进一个 Android Use 组合包。DSH 插件页管理这个组合包，避免再把子包作为 profile 顶层依赖安装。
 
-| 组件包 | 职责 |
+| 组件 | 职责 |
 |---|---|
-| `dsh-deck-bridge` | Deck 设置页与接管/授权卡片 |
-| `dsh-deck-touch` | WebShell 触控导航 |
-| `dsh-cua-android` | Android Use 的 Computer Use 提供方与 Deck 手机工具桥接 |
-| `dsh-deck-phone` | 可选旧手机工具；默认停用，供回退使用 |
+| `dsh-deck-bridge` | 设置、宿主连接、应用授权界面、分享与接管卡片 |
+| `dsh-deck-touch` | 页内导航、手势与系统返回 |
+| `dsh-cua-android` | 向 DSH 的 `computerUse` 注册 Android 提供方，在受权会话中访问手机 |
 
-四个组件仍是独立仓库、独立版本、独立发版。组合包只做组装，不复制它们的源码。Android Use 管理设备租约和接管入口，旧 Phone 同时启用会与它争用同一会话；因此旧 Phone 默认停用。需要回退时先停用 CUA，再启用旧 Phone 并重载。每一行都可以在 DSH 插件详情里单独启停。
+## 控制与授权
 
-## 设置页
+在 Deck 设置里打开手机控制，选择 Shizuku 或无线调试并完成系统授权。无线调试的配对码只在系统和 Deck 的配对界面处理。连接前会重读权限。打开连接和允许 Agent 操作某个应用是两项独立决定。
 
-使用 DSH 导出的控件与设置主题变量。分组和行沿用 DSH 通用设置布局，禁止新增自定义类名、独立配色、图标和样式表，也不依赖宿主构建时生成的私有类名。
+DSH 宿主提供 `cua-runtime` 和官方应用授权记录。Deck 关闭桌面客户端，Bridge 使用 `remote.cuaAccess` 和 `conversation.composer` 展示官方问题。回答交给原问题，存储和超时由宿主处理。「再次询问」清除已保存的选择。设备被占用时，可继续等待或指定一次排队请求接管。`hand_to_user` 只打开对应调用的人工操作界面。
 
-## 手机连接与授权
+## 分享与语音
 
-「手机连接」管理设备开关，「已保存的应用权限」直接读取官方 cuaAccess 接口。DSH 负责首次使用提示和按应用授权。未记住的拒绝只影响本次请求。对已保存的决定点「再次询问」会恢复询问，不会自动授权，也不会打断已获准的会话。「手机操作」在用户打开手机控制后才连接助手，也可展开「连接方式」选择 Shizuku 或无线调试。每次连接前重读授权，状态未知或已关闭时只显示设置面板。旧客户端没有提供的操作不会显示为可用按钮。`hand_to_user` 接管卡片沿用原来的独立取消与用户等待。
+系统分享先选择目标会话再导入。按住说话需要启用官方语音输入插件并按其设置准备识别服务。首次授权麦克风后请重新长按。松手检查文字和目标，点击「发送」才提交，点击卡片外部可取消。副屏绑定运行会话，胶囊允许选择目标。确认时会重新核对会话，目标结束不会改投其他会话。发送结果不明确时请先检查队列。已有草稿和附件保留。
 
-无线调试首次配对时，在系统中选择「使用配对码配对设备」，保持弹窗打开。若没有自动识别，请在 Deck 通知中输入六位码。配对端口和之后的连接端口由 Deck 分别查找，插件不收集配对码、IP 或端口。
-
-官方 `ui-cua` 宿主入口在 Android 上只保留配置与授权逻辑，不再加载桌面客户端。Bridge 在 `remote.cuaAccess` 尚未挂载时通过公开的 `ctx.remote.$mount` 挂载与宿主同版本的 `@deepseek-ai/dsh-cua/remote`，在 Deck 设置中提供「自动电脑操作」profile 开关，并通过 `conversation.composer` 呈现官方首次使用说明和应用授权问题。回答仍提交到原提问的选项标签，授权存储和超时由 DSH 宿主负责。
-
-### 客户端 Remote 构建
-
-`lib/client.js` 中 `<deck:cua-remote>` 标记之间的内容由脚本从官方导出的 Remote 定义生成，不手抄 Typert schema，也不修改生成文件。恢复或升级宿主 `@deepseek-ai/dsh-cua` 后，用该宿主版本的 Remote 入口重新生成：
-
-```sh
-DSH_CUA_REMOTE=/path/to/node_modules/@deepseek-ai/dsh-cua/lib/typert.remote-client.js \
-ESBUILD_BIN=/path/to/esbuild npm run build:client
-```
-
-生成时保持 `zod` 为外部依赖以复用浏览器共享模块表；其余只引入官方导出。`npm test` 会检查生成块存在且没有旧的占位实现。
-
-## 组合方式
-
-照 DSH 官方组合包（例如 `@deepseek-ai/dsh-web-app`）的做法：
-
-- `package.json` 的 `dependencies` 写上组件包：DSH 据此把 `cordis.patch.yml` 里 `insert` 的行重绑到本包目录解析；
-- `bundleDependencies` 也写上组件包：npm 发布时把组件打进本包的 `node_modules/`，离线安装也能解析；
-- `cordis.patch.yml` 用 `insert` 列出四行，插件页就能在一个组合包详情里逐行启停；
-- 组件包不要再作为 profile 的顶层依赖安装，否则插件列表会多出同名条目。
-
-## 本地暂存与发布
-
-联调时锁定 `dsh-cua-android` 的 GitHub 提交，安装时由 npm 校验归档的 SHA-512。发布组合包前，将依赖改为 npm 上正式发布的精确版本，重新生成锁文件并复核打包内容。需要验证尚未发布的本地组件时，在独立暂存目录中使用本地 `npm pack` 产物和临时锁文件；仓库清单不得写入机器绝对路径。
-
-## 开发与发布
+## 开发
 
 ```sh
 npm ci --omit=peer --ignore-scripts
 npm test
 ```
 
-推送与 `package.json` 版本一致的 `v` 标签，GitHub Actions 会先测试，再通过 npm Trusted Publishing 发布到 npm `latest` 并创建 GitHub Release。
+使用 DSH 的设置控件、主题变量和公开插槽。浏览器通过共享模块加载 `zod`。升级官方 Remote 时更新开发依赖和锁文件，再执行 `npm run build:client`。测试会用已安装的官方导出重新生成内容并比对 [客户端](lib/client.js) 的标记区段。不要手改生成区。
 
-## 悬浮窗按住说话
+[组合清单](cordis.patch.yml) 声明插件及注入顺序，[包清单](package.json) 的 `dependencies` 确定模块解析，`bundleDependencies` 确定随包交付的依赖。发布使用锁定的组件。检查尚未发布的修改时，将三个仓库按包名放在同一级目录，运行 `bash tools/pack-local.sh /path/to/new-candidate.tgz`。脚本只把相邻源码打到新的测试归档，保留仓库中的发布依赖。集成测试通过后再按发布流程更新组件、锁文件和宿主安装清单。
 
-在 DSH 插件页安装并启用官方语音输入插件 `@deepseek-ai/dsh-experimental-voice-input-bundle`，按其设置选择并准备语音识别服务。长按 Deck 悬浮胶囊或运行中的副屏气泡，按提示授权麦克风。授权后请再次长按，看到录音提示后再说话。
-
-Deck 0.1.108 起，松手后显示文字和目标。点击「发送」才会将这段文字加入目标会话的队列，点卡片外部则取消。副屏始终绑定对应的运行会话。胶囊优先当前运行会话，其次是唯一运行会话。多个目标时需选择，若没有运行会话则在确认发送时新建。目标结束不会改投别处，发送结果不明确时请先检查会话。既有草稿和附件不会随之发出。
-
-Deck 0.1.107 仍使用旧的草稿插入流程。更新组合包后请重启 Deck。
+发布工作流见 [.github/workflows/release.yml](.github/workflows/release.yml)。
