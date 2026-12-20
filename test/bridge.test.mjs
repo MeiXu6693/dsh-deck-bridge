@@ -196,6 +196,12 @@ test('只注册一个 settings.section，nav 叫 Deck 设置', () => {
   assert.equal(state.registrations[0].spec.label(), 'Deck 设置')
 })
 
+test('client 声明 remote 注入，严格 Cordis 下配置页才能启动', () => {
+  const { module } = setup()
+  assert.ok(module.inject.includes('remote'), 'remote 是挂载 CUA 与跟随语音 remote 的必需服务')
+  assert.ok(module.inject.includes('conversation'), '分享导入读取 conversation 服务')
+})
+
 test('不安装 DeckShellNav（导航归 dsh-deck-touch）', () => {
   const { window } = setup()
   assert.equal('DeckShellNav' in window, false)
