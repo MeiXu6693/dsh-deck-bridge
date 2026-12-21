@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.6.10-dev.2
+
+- 更新 Android Use 0.1.5-dev.1：电话工具错误由 Deck App 生成并通过固定的 `agentMessage` 透传；`getApp`/`listApps`/`findApps` 使用真实运行状态，避免重复启动已在受管屏前台的 App。
+- 保留触控 0.2.7 与 Deck 设置所需的 `remote` 服务注入修复。
+
 ## 0.6.10-dev.1
 
 - 开发版发布通道：`dsh-cua-android` 改为 npm 精确版本 `0.1.4`，不再固定 GitHub commit tarball。
