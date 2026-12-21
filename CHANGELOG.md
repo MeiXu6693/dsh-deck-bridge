@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.6.10-dev.1
+
+- 开发版发布通道：`dsh-cua-android` 改为 npm 精确版本 `0.1.4`，不再固定 GitHub commit tarball。
+- 保留 `dsh-deck-touch` 0.2.7 与 Deck 设置所需的 `remote` 服务注入修复。
+
 ## 0.6.9
 
 - 组合包收录 Android Use 0.1.4：修复应用启动未确认后同一会话永久返回 `phone_app_not_ready` 的问题；无窗口观察恢复后重试启动一次，已出现窗口不重复启动，输入仍须观察。
