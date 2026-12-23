@@ -382,7 +382,7 @@ test('主页权限行整行可点并走 openPermissionTarget', () => {
   }
   assert.deepEqual(opened, ['notifications', 'battery'])
   assert.equal(find(tree, rowWith('无障碍')), undefined, '无障碍入口已移除')
-  assert.equal(find(tree, rowWith('悬浮窗设置')).type, 'button')
+  assert.ok(find(find(tree, rowWith('悬浮窗')), ui('switch')))
   assert.equal(find(tree, rowWith('手机助手')), undefined)
   assert.equal(find(tree, rowWith('权限设置')), undefined)
 })
@@ -412,29 +412,27 @@ test('旧客户端缺少连接方法时只展示状态', () => {
   assert.equal(find(tree, rowWith('无线调试')).type, 'div')
 })
 
-test('悬浮窗设置只控制任务胶囊', () => {
+test('悬浮窗只控制结束后自动收起，开关回读原生状态', () => {
+  const settings = { floatingVisible: true, previewVisible: true, previewAutoHide: true }
   const calls = []
   const { renderSettings } = setup({
-    settings: { floatingVisible: true, previewVisible: true, previewAutoHide: true },
+    settings,
     bridge: {
-      setFloatingPreference(key, value) { calls.push([key, value]); return true },
-      setPreviewAutoHide(value) { calls.push(['previewAutoHide', value]) },
-      openPermissionTarget(key) { calls.push([key]); return true },
+      setPreviewAutoHide(value) { calls.push(value); settings.previewAutoHide = value },
+      setFloatingPreference(key) { calls.push(key) },
     },
   })
-  find(renderSettings(), rowWith('悬浮窗设置')).props.onClick()
-  const modal = () => find(renderSettings(), ui('modal'))
-  const titles = ['悬浮胶囊']
-  for (const title of titles) {
-    const toggle = () => find(find(modal(), rowWith(title)), ui('switch'))
-    assert.equal(toggle().props['aria-checked'], true)
-    toggle().props.onClick()
-    assert.equal(toggle().props['aria-checked'], false)
+  const toggle = () => find(find(renderSettings(), rowWith('悬浮窗')), ui('switch'))
+  assert.ok(texts(renderSettings()).includes('任务结束后自动收起副屏预览画面'))
+  for (const title of ['悬浮胶囊', '悬浮窗设置', '悬浮窗权限', '实时预览']) {
+    assert.equal(find(renderSettings(), rowWith(title)), undefined)
   }
-  assert.equal(find(modal(), rowWith('副屏预览')), undefined, '不展示实时预览')
-  assert.equal(find(modal(), rowWith('悬浮窗权限')), undefined, '悬浮窗设置里不再显示权限入口')
-  assert.equal(find(modal(), rowWith('自动隐藏')), undefined)
-  assert.deepEqual(calls, [['floatingVisible', false]])
+  assert.equal(toggle().props['aria-checked'], true)
+  toggle().props.onClick()
+  assert.equal(toggle().props['aria-checked'], false)
+  toggle().props.onClick()
+  assert.equal(toggle().props['aria-checked'], true)
+  assert.deepEqual(calls, [false, true])
 })
 
 function voiceFixture(options = {}) {
@@ -905,12 +903,12 @@ test('主页从同一份快照读取权限，按需权限只在应用列表里�
   const { state } = setup({ settings: { permissionGroups: [{ rows }] } })
   const tree = render(state.registrations[0].component())
   const labels = texts(tree)
-  for (const label of ['通知', '不限制电池用量', '悬浮窗设置']) {
+  for (const label of ['通知', '不限制电池用量', '悬浮窗']) {
     assert.ok(labels.includes(label), `缺少 ${label}`)
   }
   assert.equal(find(tree, rowWith('无障碍')), undefined, '无障碍入口已移除')
-  assert.equal(find(tree, rowWith('悬浮窗设置')).type, 'button', 'overlay 行打开面板 B')
-  assert.equal(find(tree, rowWith('悬浮窗设置')).children[1] !== undefined, true)
+  assert.ok(find(find(tree, rowWith('悬浮窗')), ui('switch')))
+  assert.equal(find(tree, rowWith('悬浮窗')).children[1] !== undefined, true)
   // 按需权限（相机/应用列表）不在主页，避免重复入口。
   assert.equal(labels.includes('相机'), false)
   assert.equal(labels.includes('应用列表'), false)
