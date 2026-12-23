@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.6.10-dev.4
+
+- Deck 的检查更新弹窗新增「Android Use 插件」行；通过 DSH 插件管理器检查并更新本插件，一键更新自动包含，更新后按 Android 的保存并重启流程生效，不再需要随 DSH 运行时重装。
+
 ## 0.6.10-dev.3
 
 - 官方 `ui-cua` 页面统一承接 Computer Use 设置、已保存应用权限和总开关；Bridge 只登记 `cuaPreviewPreference` 并把预览偏好同步到 Deck 原生副屏，不再注入旧 CUA 设置插件、内嵌 Remote 或重复的 CUA 设置页。
