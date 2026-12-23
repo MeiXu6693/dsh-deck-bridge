@@ -243,7 +243,7 @@ const permissionGroups = [
     { key: 'notifications', title: '通知', detail: '接收任务进度', status: '已开启', enabled: true },
     { key: 'battery', title: '不限制电池用量', detail: '后台运行', status: '去开启', enabled: false },
   ] },
-  { title: '手机预览与操控', rows: [
+  { title: '手机操控', rows: [
     { key: 'overlay', title: '悬浮窗', detail: '显示预览', status: '去开启', enabled: false },
     { key: 'accessibility', title: '无障碍', detail: '操作手机', status: '去开启', enabled: false },
     { key: 'phoneHelper', title: '手机助手', detail: '配置连接', status: '去设置', enabled: false },
@@ -255,13 +255,41 @@ const permissionGroups = [
   ] },
 ]
 
+test('Android device controls are scoped to the official CUA detail page and require an explicit action', () => {
+  const calls = []
+  const { state, resetHooks } = setup({
+    settings: { phoneAuth: true, phoneControl: { enabled: true, ready: true }, permissionGroups },
+    bridge: {
+      openPermissionTarget(key) { calls.push(key); return true },
+      connectPhone() { calls.push('connect') },
+    },
+    setTimeout() { return 1 },
+  })
+  const section = state.registrations.find(({ spec }) => spec.name === 'plugins.detail.section')
+  assert.equal(section.component({ subject: { kind: 'item', id: 'other' } }), null)
+  assert.equal(section.component({ subject: { kind: 'bundle', id: 'ui-cua' } }), null)
+  function page() {
+    resetHooks()
+    return render(section.component({ subject: { kind: 'item', id: 'ui-cua' } }))
+  }
+  const tree = page()
+  assert.ok(find(tree, rowWith('手机助手')))
+  assert.equal(find(tree, ui('switch')), undefined)
+  assert.deepEqual(calls, [])
+  find(tree, rowWith('无障碍服务')).props.onClick()
+  assert.deepEqual(calls, ['accessibility'])
+  find(tree, rowWith('手机连接')).props.onClick()
+  assert.ok(find(page(), ui('modal')))
+  assert.deepEqual(calls, ['accessibility'])
+})
+
 test('设置内容按 v4 的分区排列，侧栏保留 Deck 设置名称', () => {
   const { state } = setup({ settings: { host: { alive: true }, permissionGroups } })
   const tree = render(state.registrations[0].component())
   const labels = texts(tree)
   assert.equal(tree.children[0].children[0].type, 'h3')
   assert.equal(labels.includes('Deck 设置'), false)
-  for (const label of ['连接', '通知与后台任务', '手机预览与操控', '诊断与关于']) {
+  for (const label of ['连接', '通知与后台任务', '手机操控', '诊断与关于']) {
     assert.ok(labels.includes(label), `缺少 ${label}`)
   }
   assert.equal(labels.includes('能力'), false, '主设置页不再保留能力分组')
@@ -449,7 +477,7 @@ test('旧版 APK 没有 phoneAuth：不显示手机操作/无线调试入口，S
   assert.equal(shizuku.type, 'div', '没有授权动作时 Shizuku 行不可点')
 })
 
-test('悬浮窗面板保留胶囊与自动隐藏开关，写入成功后才更新', () => {
+test('悬浮窗设置只控制任务胶囊', () => {
   const calls = []
   const { renderSettings } = setup({
     settings: { floatingVisible: true, previewVisible: true, previewAutoHide: true },
@@ -461,16 +489,17 @@ test('悬浮窗面板保留胶囊与自动隐藏开关，写入成功后才更�
   })
   find(renderSettings(), rowWith('悬浮窗设置')).props.onClick()
   const modal = () => find(renderSettings(), ui('modal'))
-  const titles = ['悬浮胶囊', '自动隐藏']
+  const titles = ['悬浮胶囊']
   for (const title of titles) {
     const toggle = () => find(find(modal(), rowWith(title)), ui('switch'))
     assert.equal(toggle().props['aria-checked'], true)
     toggle().props.onClick()
     assert.equal(toggle().props['aria-checked'], false)
   }
-  assert.equal(find(modal(), rowWith('副屏预览')), undefined, '副屏预览开关已由 ui-cua 插件页管理')
+  assert.equal(find(modal(), rowWith('副屏预览')), undefined, '不展示实时预览')
   assert.equal(find(modal(), rowWith('悬浮窗权限')), undefined, '悬浮窗设置里不再显示权限入口')
-  assert.deepEqual(calls, [['floatingVisible', false], ['previewAutoHide', false]])
+  assert.equal(find(modal(), rowWith('自动隐藏')), undefined)
+  assert.deepEqual(calls, [['floatingVisible', false]])
 })
 
 function voiceFixture(options = {}) {
