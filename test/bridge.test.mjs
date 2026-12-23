@@ -117,7 +117,7 @@ function setup(options = {}) {
     }
   }
   const sandbox = {
-    window, document: options.document, File, CustomEvent, atob, AbortController,
+    window, document: options.document, File, CustomEvent, atob, AbortController, crypto: globalThis.crypto,
     require(name) {
       state.requires.push(name)
       if (name === 'react') return React
@@ -1413,4 +1413,56 @@ test('官方首次使用说明显示风险要点并把原选项标签提交回�
   }))
   const closedButton = find(closedTree, ui('button'))
   assert.equal(closedButton.props.disabled, true)
+})
+
+test('插件行借当前 pluginManager Remote 查询和更新同一组合包，原生端只收任务回执', async () => {
+  const replies = []
+  let job
+  let available = true
+  const manager = {
+    async listBundles() {
+      return { ok: true, value: [{ name: 'dsh-deck-bridge', installed: true, update: 'registry', enabled: true, version: '1.0.0' }] }
+    },
+    async listVersions(name, options) {
+      assert.equal(name, 'dsh-deck-bridge')
+      assert.equal(Object.keys(options).length, 0)
+      return available ? { ok: true, value: { status: 'listed', versions: [
+        { bundle: true, version: '2.0.0-dev.1', prerelease: true },
+        { bundle: true, version: '1.2.0', incompatible: true },
+        { bundle: true, version: '1.1.0' },
+      ] } } : { ok: false, error: { message: 'registry unavailable' } }
+    },
+    async updateBundle(name, version, options) {
+      assert.equal(name, 'dsh-deck-bridge')
+      assert.equal(version, '1.1.0')
+      assert.ok(options.requestId)
+      return { ok: true, value: { to: version, result: { changed: true, application: 'restart-required' } } }
+    },
+  }
+  const { renderSettings } = setup({
+    context: { inject(keys, use) {
+      if (keys.includes('remote.pluginManager')) use({ remote: { pluginManager: manager }, effect(fn) { fn() } })
+    } },
+    settings: { runtimeVersion: '0.4.2', runtimeChannel: 'latest', deckUpdates: {
+      channel: 'latest', rows: { plugin: { phase: 'available', version: '1.1.0' } },
+    } },
+    bridge: {
+      checkDeckUpdates() { job = { id: 'check', target: '' }; return true },
+      downloadDeckUpdate() { job = { id: 'install', target: '1.1.0' }; return true },
+      takeDeckPluginJob() { const value = job; job = undefined; return JSON.stringify(value) },
+      finishDeckPluginJob(id, result) { replies.push([id, JSON.parse(result)]) },
+    },
+  })
+  const check = button(find(renderSettings(), rowWith('DSH 运行时')), '检查更新')
+  check.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(replies.shift(), ['check', { ok: true, installed: '1.0.0', target: '1.1.0' }])
+  const modal = find(renderSettings(), ui('modal'))
+  button(find(modal, rowWith('Android Use 插件')), '更新').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(replies.shift(), ['install', { ok: true, installed: '1.1.0' }])
+  available = false
+  check.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(replies.shift()[1].error, 'registry unavailable')
 })

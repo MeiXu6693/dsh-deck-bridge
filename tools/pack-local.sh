@@ -21,4 +21,5 @@ file=$(cd "$work/bridge" && npm pack --ignore-scripts --silent --pack-destinatio
 for name in dsh-cua-android dsh-deck-touch; do
   tar -tzf "$work/$file" "package/node_modules/$name/lib/index.js" >/dev/null
 done
+tar -tzf "$work/$file" package/node_modules/dsh-cua-android/lib/deck-compat.json >/dev/null
 (set -o noclobber; cat "$work/$file" > "$out")
