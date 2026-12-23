@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.6.10-dev.3
+
+- 官方 `ui-cua` 页面统一承接 Computer Use 设置、已保存应用权限和总开关；Bridge 只登记 `cuaPreviewPreference` 并把预览偏好同步到 Deck 原生副屏，不再注入旧 CUA 设置插件、内嵌 Remote 或重复的 CUA 设置页。
+- 更新 Android Use 0.1.5-dev.2：支持宿主策略允许的显式系统输入，并保留手机控制的审批、窗口确认与错误说明。
+
 ## 0.6.10-dev.2
 
 - 更新 Android Use 0.1.5-dev.1：电话工具错误由 Deck App 生成并通过固定的 `agentMessage` 透传；`getApp`/`listApps`/`findApps` 使用真实运行状态，避免重复启动已在受管屏前台的 App。

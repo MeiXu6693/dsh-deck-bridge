@@ -449,7 +449,7 @@ test('旧版 APK 没有 phoneAuth：不显示手机操作/无线调试入口，S
   assert.equal(shizuku.type, 'div', '没有授权动作时 Shizuku 行不可点')
 })
 
-test('悬浮窗面板三个开关，写入成功后才更新', () => {
+test('悬浮窗面板保留胶囊与自动隐藏开关，写入成功后才更新', () => {
   const calls = []
   const { renderSettings } = setup({
     settings: { floatingVisible: true, previewVisible: true, previewAutoHide: true },
@@ -461,15 +461,16 @@ test('悬浮窗面板三个开关，写入成功后才更新', () => {
   })
   find(renderSettings(), rowWith('悬浮窗设置')).props.onClick()
   const modal = () => find(renderSettings(), ui('modal'))
-  const titles = ['悬浮胶囊', '副屏预览', '自动隐藏']
+  const titles = ['悬浮胶囊', '自动隐藏']
   for (const title of titles) {
     const toggle = () => find(find(modal(), rowWith(title)), ui('switch'))
     assert.equal(toggle().props['aria-checked'], true)
     toggle().props.onClick()
     assert.equal(toggle().props['aria-checked'], false)
   }
+  assert.equal(find(modal(), rowWith('副屏预览')), undefined, '副屏预览开关已由 ui-cua 插件页管理')
   assert.equal(find(modal(), rowWith('悬浮窗权限')), undefined, '悬浮窗设置里不再显示权限入口')
-  assert.deepEqual(calls, [['floatingVisible', false], ['previewVisible', false], ['previewAutoHide', false]])
+  assert.deepEqual(calls, [['floatingVisible', false], ['previewAutoHide', false]])
 })
 
 function voiceFixture(options = {}) {
@@ -928,36 +929,19 @@ const openPhonePanel = (renderSettings) => {
   return () => find(renderSettings(), ui('modal'))
 }
 
-test('手机连接只保留设备开关，直接使用 DSH 官方恢复接口', async () => {
+test('手机连接只保留设备开关与连接方式，不再提供 CUA 应用权限管理', () => {
   const calls = []
-  const ok = value => ({ ok: true, value })
-  const data = { persistentAvailable: true, allowedApps: [{id:'a',name:'甲'}], blockedApps: [{id:'b',name:'乙'}] }
   const { renderSettings } = setup({
-    settings: { phoneControl: { enabled: true } },
-    context: { get: service => service === 'remote.cuaAccess' && ({
-      applications: async () => ok(data),
-      retryApproval: async id => { calls.push('retry:'+id); data.blockedApps = []; return ok() },
-      revoke: async id => { calls.push('revoke:'+id); data.allowedApps = []; return ok() },
-    }) },
-    bridge: { setPhoneControlEnabled: () => true },
+    settings: { phoneControl: { enabled: true }, phoneAuth: true },
+    context: { get: service => service === 'remote.cuaAccess' && (() => { throw new Error('CUA remote must not be read') })() },
+    bridge: { setPhoneControlEnabled: value => { calls.push(value); return true } },
   })
   const panel = openPhonePanel(renderSettings)
-  await new Promise(resolve => setImmediate(resolve))
   assert.ok(find(blockWith(panel(), '手机控制'), ui('switch')))
-  assert.equal(blockWith(panel(), '能力'), undefined)
-  assert.ok(texts(panel()).includes('始终拒绝'))
-  assert.ok(texts(panel()).includes('始终允许'))
-  await find(find(panel(), rowWith('乙')), ui('button')).props.onClick()
-  await find(find(panel(), rowWith('甲')), ui('button')).props.onClick()
-  assert.deepEqual(calls, ['retry:b', 'revoke:a'])
-  assert.ok(texts(panel()).includes('暂无已保存的应用权限。'))
+  assert.equal(blockWith(panel(), '已保存的应用权限'), undefined)
+  assert.ok(!texts(panel()).some(text => text.includes('已保存的应用权限')))
   assert.doesNotMatch(source, /setPhoneGrant|phoneApps|phoneGrants|setPhoneGroup|revokePhoneGrants/)
-})
-
-test('官方服务不可用时显示重试，不写入本地授权', () => {
-  const { renderSettings } = setup({settings: { phoneControl: { enabled: true } }})
-  const panel = openPhonePanel(renderSettings)
-  assert.ok(texts(panel()).includes('无法读取应用权限，请检查「自动电脑操作」是否已开启。'))
+  assert.deepEqual(calls, [])
 })
 
 test('主页从同一份快照读取权限，按需权限只在应用列表里出现', () => {
@@ -1255,149 +1239,6 @@ test('连接前重读授权，撤权后即使页面尚未刷新也不发起连�
   assert.ok(find(renderSettings(), element => element.props['data-deck-phone-panel'] === ''))
 })
 
-test('自动电脑操作开关读写官方配置表单，不影响手机控制', async () => {
-  const writes = []
-  const phoneCalls = []
-  const snapshot = { status: 'ready', value: { enabled: true }, writable: true, base: {}, user: {} }
-  const form = {
-    getSnapshot: () => snapshot,
-    subscribe: () => () => {},
-    set: async (field, value) => {
-      writes.push([field, value])
-      snapshot.value = { ...snapshot.value, [field]: value }
-      return true
-    },
-  }
-  const { renderSettings } = setup({
-    settings: { phoneControl: { enabled: true } },
-    context: { get: service => service === 'configForms' ? { get: id => id === 'deck-cua-preferences' ? form : null } : undefined },
-    bridge: { setPhoneControlEnabled: value => { phoneCalls.push(value); return true } },
-  })
-  const main = renderSettings()
-  const sw = find(find(main, rowWith('自动电脑操作')), ui('switch'))
-  assert.ok(sw, 'Deck 设置应有官方自动电脑操作开关')
-  assert.equal(sw.props['aria-checked'], true)
-  sw.props.onClick()
-  await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(writes, [['enabled', false]])
-  assert.deepEqual(phoneCalls, [], 'profile 开关不改写设备总开关')
-  assert.equal(find(find(renderSettings(), rowWith('自动电脑操作')), ui('switch')).props['aria-checked'], false)
-  assert.ok(texts(renderSettings()).includes('已关闭。开启后可重新授权应用。'))
-})
-
-test('仍挂载官方 ui-cua 行的旧宿主可继续读取同一开关', () => {
-  const snapshot = { status: 'ready', value: { enabled: true }, writable: true, base: {}, user: {} }
-  const form = { getSnapshot: () => snapshot, subscribe: () => () => {}, describe: undefined }
-  const forms = {
-    get: id => id === 'ui-cua' ? form : null,
-    describe: () => ({ getSnapshot: () => ({ view: { namespaces: [{ ns: 'ui-cua' }] } }), subscribe: () => () => {} }),
-  }
-  const { renderSettings } = setup({
-    settings: { phoneControl: { enabled: true } },
-    context: { get: service => service === 'configForms' ? forms : undefined },
-  })
-  const sw = find(find(renderSettings(), rowWith('自动电脑操作')), ui('switch'))
-  assert.ok(sw)
-  assert.equal(sw.props['aria-checked'], true)
-})
-
-test('官方开关保存失败时显示错误且不伪装成功', async () => {
-  const snapshot = { status: 'ready', value: { enabled: true }, writable: true, base: {}, user: {} }
-  const form = {
-    getSnapshot: () => snapshot,
-    subscribe: () => () => {},
-    set: async () => false,
-  }
-  const { renderSettings } = setup({
-    settings: { phoneControl: { enabled: true } },
-    context: { get: service => service === 'configForms' ? { get: id => id === 'deck-cua-preferences' ? form : null } : undefined },
-  })
-  find(find(renderSettings(), rowWith('自动电脑操作')), ui('switch')).props.onClick()
-  await new Promise(resolve => setImmediate(resolve))
-  const tree = renderSettings()
-  assert.ok(texts(tree).includes('自动电脑操作没有保存成功，请重试。'))
-  assert.equal(find(find(tree, rowWith('自动电脑操作')), ui('switch')).props['aria-checked'], true)
-})
-
-test('官方 Remote 缺失时只按需挂载一次，已有 Remote 时不重复注册', async () => {
-  const mounts = []
-  const cleanups = []
-  let disposed = 0
-  let existing = null
-  const ctx = {
-    get: service => service === 'remote.cuaAccess' ? existing : undefined,
-    remote: {
-      $mount: async contribution => {
-        mounts.push(contribution)
-        existing = { applications: async () => ({ ok: true, value: { allowedApps: [], blockedApps: [], persistentAvailable: true } }) }
-        return async () => { existing = null }
-      },
-    },
-    plugin(apply) {
-      const promise = Promise.resolve().then(() => apply(ctx))
-      promise.dispose = () => { disposed += 1 }
-      return promise
-    },
-    effect(factory) {
-      const off = factory()
-      if (typeof off === 'function') cleanups.push(off)
-    },
-  }
-  setup({ context: ctx, modules: { zod: { z: {} } } })
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(mounts.length, 1, '缺失时挂载一次官方 Remote')
-  assert.equal(mounts[0].package, '@deepseek-ai/dsh-cua')
-  const second = setup({
-    context: { ...ctx, get: service => service === 'remote.cuaAccess' ? existing : undefined },
-    modules: { zod: { z: {} } },
-  })
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(mounts.length, 1, '已有 Remote 时跳过挂载')
-  cleanups.forEach(off => off())
-  assert.ok(disposed >= 1, 'Bridge 卸载时释放已挂载的 Remote')
-  assert.equal(second.state.registrations[0].spec.name, 'settings.section')
-})
-
-test('应用权限区分功能关闭、暂不支持持久化和读取失败', async () => {
-  const closed = setup({
-    settings: { phoneControl: { enabled: true } },
-    context: {
-      get: service => {
-        if (service === 'configForms') {
-          return { get: id => id === 'deck-cua-preferences' ? { getSnapshot: () => ({ status: 'ready', value: { enabled: false }, writable: true }), subscribe: () => () => {} } : null }
-        }
-        if (service === 'remote.cuaAccess') throw new Error('must not read while closed')
-        return undefined
-      },
-    },
-  })
-  const closedPanel = openPhonePanel(closed.renderSettings)
-  await new Promise(resolve => setImmediate(resolve))
-  assert.ok(texts(closedPanel()).some(text => text.includes('自动电脑操作已关闭')))
-
-  const unsupported = setup({
-    settings: { phoneControl: { enabled: true } },
-    context: {
-      get: service => service === 'remote.cuaAccess' ? ({
-        applications: async () => ({ ok: true, value: { allowedApps: [], blockedApps: [], persistentAvailable: false } }),
-      }) : undefined,
-    },
-  })
-  const unsupportedPanel = openPhonePanel(unsupported.renderSettings)
-  await new Promise(resolve => setImmediate(resolve))
-  assert.ok(texts(unsupportedPanel()).includes('当前配置不支持保存应用权限。'))
-  assert.ok(texts(unsupportedPanel()).includes('当前配置无法保存应用权限。'))
-
-  const failed = setup({
-    settings: { phoneControl: { enabled: true } },
-    context: { get: service => service === 'remote.cuaAccess' ? ({ applications: async () => ({ ok: false, error: new Error('offline') }) }) : undefined },
-  })
-  const failedPanel = openPhonePanel(failed.renderSettings)
-  await new Promise(resolve => setImmediate(resolve))
-  assert.ok(texts(failedPanel()).includes('无法读取应用权限，请检查「自动电脑操作」是否已开启。'))
-  assert.ok(find(failedPanel(), ui('button')), '读取失败应保留重试')
-})
-
 function fakePending(questions, snapshot = {}) {
   const state = { channel: 'waterfall', closed: false, ...snapshot }
   const answers = []
@@ -1472,7 +1313,7 @@ test('官方审批问题沿用原答案标签、风险提示、记住选择和�
   assert.equal(element.slot, 'conversation.approval.card')
   const input = element.input
   assert.equal(input.title, '允许智能体自动操作此应用吗？')
-  assert.equal(input.description, '允许后，智能体将能够查看并操作此应用。你可随时在 Deck 设置 → 手机连接 → 已保存的应用权限中管理应用权限。')
+  assert.equal(input.description, '允许后，智能体将能够查看并操作此应用。你可随时在「插件 → 自动电脑操作 → 已保存的应用权限」中管理应用权限。')
   assert.equal(input.allowLabel, '本会话允许')
   assert.equal(input.subject.name, 'Probe')
   assert.equal(input.warning.label, '风险提示')
