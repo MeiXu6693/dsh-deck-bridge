@@ -1436,6 +1436,7 @@ test('插件行借当前 pluginManager Remote 查询和更新同一组合包，�
       assert.equal(name, 'dsh-deck-bridge')
       assert.equal(version, '1.1.0')
       assert.ok(options.requestId)
+      assert.equal(options.registry, 'https://registry.npmjs.org')
       return { ok: true, value: { to: version, result: { changed: true, application: 'restart-required' } } }
     },
   }
@@ -1448,7 +1449,7 @@ test('插件行借当前 pluginManager Remote 查询和更新同一组合包，�
     } },
     bridge: {
       checkDeckUpdates() { job = { id: 'check', target: '' }; return true },
-      downloadDeckUpdate() { job = { id: 'install', target: '1.1.0' }; return true },
+      downloadDeckUpdate() { job = { id: 'install', from: '1.0.0', target: '1.1.0' }; return true },
       takeDeckPluginJob() { const value = job; job = undefined; return JSON.stringify(value) },
       finishDeckPluginJob(id, result) { replies.push([id, JSON.parse(result)]) },
     },
