@@ -800,9 +800,9 @@ test('音量键熄屏读取原生开关，写入成功后才更新', () => {
   assert.ok(texts(oldEntry).some(text => text.includes('请更新 Deck 客户端')), '说明要升级')
 })
 
-test('更新按钮检查运行时与 APK，插件交给 DSH 管理', () => {
+test('更新按钮检查运行时、Android Use 插件与 APK，插件进入一键更新', () => {
   const calls = []
-  const rows = Object.fromEntries(['runtime', 'apk', 'plugins'].map(key => [
+  const rows = Object.fromEntries(['runtime', 'plugin', 'apk'].map(key => [
     key, { current: '0.4.2', version: '0.4.3', phase: 'available' },
   ]))
   const { renderSettings } = setup({
@@ -821,19 +821,20 @@ test('更新按钮检查运行时与 APK，插件交给 DSH 管理', () => {
   button(row, '检查更新').props.onClick()
   const modal = find(renderSettings(), ui('modal'))
   assert.equal(modal.props.description, undefined)
-  for (const name of ['DSH 运行时', 'APP 版本']) {
+  for (const name of ['DSH 运行时', 'Android Use 插件', 'APP 版本']) {
     assert.ok(find(modal, rowWith(name)))
   }
-  assert.equal(find(modal, rowWith('Deck 插件')), undefined)
+  button(find(modal, rowWith('Android Use 插件')), '更新').props.onClick()
   button(find(modal, rowWith('APP 版本')), '更新').props.onClick()
   button(modal, '一键更新').props.onClick()
-  assert.deepEqual(calls, [['check', 'latest'], ['download', 'apk'], ['download', 'all']])
+  assert.deepEqual(calls, [['check', 'latest'], ['download', 'plugin'], ['download', 'apk'], ['download', 'all']])
 })
 
-test('只要运行时可更新且 APK 已检查，就可一键更新', () => {
+test('只要运行时可更新且其他项已检查，就可一键更新', () => {
   const calls = []
   const rows = {
     runtime: { current: '0.2.3-alpha.4', version: '0.2.3-alpha.5', phase: 'available' },
+    plugin: { current: '0.6.10-dev.4', version: '0.6.10-dev.4', phase: 'current' },
     apk: { current: '0.1.87', version: '0.1.87', phase: 'current' },
   }
   const { renderSettings } = setup({
@@ -847,11 +848,32 @@ test('只要运行时可更新且 APK 已检查，就可一键更新', () => {
   button(find(about, rowWith('DSH 运行时')), '检查更新').props.onClick()
   const modal = find(renderSettings(), ui('modal'))
   assert.ok(texts(find(modal, rowWith('APP 版本'))).some(text => text.includes('已是最新')))
+  assert.ok(texts(find(modal, rowWith('Android Use 插件'))).some(text => text.includes('已是最新')))
   assert.ok(texts(find(modal, rowWith('DSH 运行时'))).some(text => text.includes('可更新')))
   assert.equal(button(modal, '一键更新').props.disabled, false, '存在可更新项时一键更新可用')
   button(find(modal, rowWith('DSH 运行时')), '更新').props.onClick()
   button(modal, '一键更新').props.onClick()
   assert.deepEqual(calls, [['check', 'alpha'], ['download', 'runtime'], ['download', 'all']])
+})
+
+test('只有 Android Use 插件可更新时，一键更新也能启用', () => {
+  const calls = []
+  const { renderSettings } = setup({
+    settings: { runtimeChannel: 'latest', deckUpdates: { channel: 'latest', rows: {
+      runtime: { phase: 'current', version: '0.3.0-rc.4' },
+      plugin: { current: '0.6.10-dev.3', version: '0.6.10-dev.4', phase: 'available' },
+      apk: { phase: 'current', version: '0.1.118-dev.7' },
+    } } },
+    bridge: {
+      checkDeckUpdates() { return true },
+      downloadDeckUpdate(key) { calls.push(key); return true },
+    },
+  })
+  button(find(renderSettings(), rowWith('DSH 运行时')), '检查更新').props.onClick()
+  const modal = find(renderSettings(), ui('modal'))
+  assert.ok(texts(find(modal, rowWith('Android Use 插件'))).some(text => text.includes('0.6.10-dev.3 → 0.6.10-dev.4')))
+  button(modal, '一键更新').props.onClick()
+  assert.deepEqual(calls, ['all'])
 })
 
 test('点运行时通道立即检查目标版本，关闭弹窗仍显示已安装通道', () => {
@@ -879,7 +901,10 @@ test('点运行时通道立即检查目标版本，关闭弹窗仍显示已安�
 
 test('未完成、失败或缺项的更新检查不能触发一键更新', () => {
   for (const phase of [null, 'checking', 'checkfailed', 'idle']) {
-    const rows = { runtime: { phase: 'available', version: 'new' } }
+    const rows = {
+      runtime: { phase: 'available', version: 'new' },
+      plugin: { phase: 'current', version: '0.6.10-dev.4' },
+    }
     if (phase) rows.apk = { phase }
     const { renderSettings } = setup({
       settings: { runtimeChannel: 'latest', deckUpdates: { channel: 'latest', rows } },
