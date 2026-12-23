@@ -1,6 +1,6 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.6.10-dev.2",
+  "version": "0.6.10-dev.3",
   "description": "Android Use for DSH Deck: settings, touch navigation and the Android Computer Use provider",
   "type": "module",
   "main": "lib/index.js",
@@ -37,13 +37,11 @@
     "LICENSE",
     "NOTICE",
     "locale",
-    "README.md",
-    "scripts"
+    "README.md"
   ],
   "license": "Apache-2.0",
   "scripts": {
-    "build:client": "node scripts/build-client.mjs",
-    "test": "node scripts/build-client.mjs --check && node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs"
   },
   "repository": {
     "type": "git",
@@ -60,16 +58,14 @@
     "android"
   ],
   "dependencies": {
-    "dsh-deck-touch": "0.2.7",
-    "dsh-cua-android": "0.1.5-dev.1"
+    "dsh-cua-android": "0.1.5-dev.2",
+    "dsh-deck-touch": "0.2.7"
   },
   "bundleDependencies": [
     "dsh-deck-touch",
     "dsh-cua-android"
   ],
   "devDependencies": {
-    "@deepseek-ai/dsh-cua": "0.3.0-rc.4",
-    "esbuild": "0.28.2",
     "yaml": "2.9.1"
   }
 }

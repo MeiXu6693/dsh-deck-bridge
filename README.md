@@ -12,7 +12,7 @@ Deck 把三个可独立启停的 DSH 插件装进一个 Android Use 组合包。
 
 在 Deck 设置里打开手机控制，选择 Shizuku 或无线调试并完成系统授权。无线调试的配对码只在系统和 Deck 的配对界面处理。连接前会重读权限。打开连接和允许 Agent 操作某个应用是两项独立决定。
 
-DSH 宿主提供 `cua-runtime` 和官方应用授权记录。Deck 关闭桌面客户端，Bridge 使用 `remote.cuaAccess` 和 `conversation.composer` 展示官方问题。回答交给原问题，存储和超时由宿主处理。「再次询问」清除已保存的选择。设备被占用时，可继续等待或指定一次排队请求接管。`hand_to_user` 只打开对应调用的人工操作界面。
+DSH 宿主提供 `cua-runtime` 和官方应用授权记录。官方 `ui-cua` 客户端负责 Computer Use 设置、已保存的应用权限和总开关；Bridge 只沿用官方待处理问题展示首次使用说明、应用审批、风险提示和「再次询问」，并把 `ui-cua` 的预览偏好同步到 Deck 原生副屏预览。回答交给原问题，存储和超时由宿主处理。设备被占用时，可继续等待或指定一次排队请求接管。`hand_to_user` 只打开对应调用的人工操作界面。
 
 ## 分享与语音
 
@@ -25,7 +25,7 @@ npm ci --omit=peer --ignore-scripts
 npm test
 ```
 
-使用 DSH 的设置控件、主题变量和公开插槽。浏览器通过共享模块加载 `zod`。升级官方 Remote 时更新开发依赖和锁文件，再执行 `npm run build:client`。测试会用已安装的官方导出重新生成内容并比对 [客户端](lib/client.js) 的标记区段。不要手改生成区。
+使用 DSH 的设置控件、主题变量和公开插槽。Bridge 不再内嵌 CUA Remote 兜底副本；Computer Use 的界面和 Remote 由官方 `ui-cua` 插件提供。测试会确保 [客户端](lib/client.js) 不包含该兜底区段。
 
 [组合清单](cordis.patch.yml) 声明插件及注入顺序，[包清单](package.json) 的 `dependencies` 确定模块解析，`bundleDependencies` 确定随包交付的依赖。发布使用锁定的组件。检查尚未发布的修改时，将三个仓库按包名放在同一级目录，运行 `bash tools/pack-local.sh /path/to/new-candidate.tgz`。脚本只把相邻源码打到新的测试归档，保留仓库中的发布依赖。集成测试通过后再按发布流程更新组件、锁文件和宿主安装清单。
 

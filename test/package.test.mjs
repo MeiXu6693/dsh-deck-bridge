@@ -53,7 +53,6 @@ test('发布归档带齐 Bridge、Touch、Android Use，不包含旧的手机工
   for (const expected of ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js']) {
     assert.ok(paths.has(expected), expected)
   }
-  assert.ok(paths.has('scripts/build-client.mjs'), '客户端 Remote 构建脚本应随仓库交付')
   const lockText = readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8')
   const locked = JSON.parse(lockText).packages
   for (const name of manifest.bundleDependencies) {
@@ -82,10 +81,7 @@ test('发布归档带齐 Bridge、Touch、Android Use，不包含旧的手机工
   assert.ok(![...paths].some(path => path.startsWith('node_modules/dsh-deck-phone/')))
 })
 
-test('浏览器客户端只从宿主加载共享 zod，归档不含构建机路径', () => {
+test('浏览器客户端不包含 CUA Remote 兜底副本', () => {
   const client = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
-  const block = client.split('// <deck:cua-remote>')[1].split('// </deck:cua-remote>')[0]
-  assert.ok(block.includes('require("zod")'))
-  assert.doesNotMatch(block, /runtime-check|\/home\/|\/Users\//, '生成内容不能固化本机路径')
-  assert.doesNotMatch(client, /CUA remote bundle is missing/, '不应保留没有 Remote 的占位实现')
+  assert.doesNotMatch(client, /deck:cua-remote|loadCuaRemote/)
 })
