@@ -957,7 +957,7 @@ function shareFixture({ attach = true, text = '原分享备注', accept = true, 
   const batch = { token: 'batch', text, files: attach ? [{ name: 'note.txt', mime: 'text/plain', bytes: bytes.length }] : [] }
   const events = []
   const drafts = []
-  const rows = Array.from({ length: 7 }, (_, n) => ({ id: 's' + n, title: '会话 ' + n, updatedAt: n }))
+  const rows = Array.from({ length: 7 }, (_, n) => ({ id: 's' + n, title: '会话 ' + n, updatedAt: new Date(1000 * n).toISOString() }))
   rows.push({ id: 'child', title: '子会话', origin: 'subagent', updatedAt: 10 })
   const list = { phase: 'ready', ids: rows.map(s => s.id), byId: Object.fromEntries(rows.map(({ id, ...row }) => [id, row])) }
   let pending = batch
@@ -1009,7 +1009,8 @@ function shareFixture({ attach = true, text = '原分享备注', accept = true, 
       sessions: {
         list: { getSnapshot: () => list },
         async create(options) {
-          events.push(['create', options.workspaceId])
+          assert.equal('workspaceId' in options, false)
+          events.push(['create'])
           return 'new-session'
         },
         retain(sessionId, options) {
@@ -1050,7 +1051,7 @@ test('仅文字分享不依赖内部文件接口，不会自动提交', async ()
   delete conversation.createDrafts
   delete conversation.releaseDraftAttachments
   await click('导入')
-  assert.deepEqual(events, [['create', 'current'], ['text', 'new-session', '  缩进\n', 'append'], ['open', 'new-session'], ['finish', 'batch', true], ['release']])
+  assert.deepEqual(events, [['create'], ['text', 'new-session', '  缩进\n', 'append'], ['open', 'new-session'], ['finish', 'batch', true], ['release']])
 })
 
 test('会话忙时释放被拒的附件，重试复用同一新会话并保留分享', async () => {
@@ -1059,7 +1060,7 @@ test('会话忙时释放被拒的附件，重试复用同一新会话并保留�
   assert.ok(texts(modal()).some(s => s.includes('暂时无法接收')))
   await click('导入')
   const rejected = [['attach', 'd0'], ['drop', 'd0'], ['release']]
-  assert.deepEqual(events, [['create', 'current'], ...rejected, ...rejected])
+  assert.deepEqual(events, [['create'], ...rejected, ...rejected])
   click('取消')
   assert.deepEqual(events.at(-1), ['finish', 'batch', true])
 })
@@ -1068,7 +1069,7 @@ test('等待目标会话时分享已变更，旧批次不能写入或确认新�
   const { events, drafts, click } = shareFixture({ change: true })
   await click('导入')
   assert.deepEqual(drafts, [])
-  assert.deepEqual(events, [['create', 'current'], ['release']])
+  assert.deepEqual(events, [['create'], ['release']])
 })
 
 test('正在等待的 hand_to_user 按钮只打开所属会话和调用', () => {
