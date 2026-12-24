@@ -693,6 +693,36 @@ test('断连不重放，未安装语音插件时仍返回安装提示', async ()
 })
 
 
+test('分享缓存按会话身份过滤空白占位，工作区名不充当会话标题', () => {
+  const posted = []
+  const byId = {
+    placeholder: { blank: true, displayTitle: '旅行计划', updatedAt: 5 },
+    s1: { blank: false, title: '旅行计划', updatedAt: 4 },
+    s2: { blank: false, displayTitle: '旅行计划', updatedAt: 3 },
+    s3: { blank: false, title: '工作区', updatedAt: 2 },
+  }
+  let refresh
+  setup({
+    previewSessions: { postMessage: raw => posted.push(JSON.parse(raw).recent) },
+    context: {
+      sessions: { list: {
+        getSnapshot: () => ({ phase: 'ready', ids: Object.keys(byId), byId }),
+        subscribe(fn) { refresh = fn },
+      } },
+      workspaces: { list: { getSnapshot: () => ({ archivedSessionIds: [] }) } },
+    },
+  })
+  assert.deepEqual(posted.at(-1), [
+    { id: 's1', label: '旅行计划' }, { id: 's2', label: '会话 s2' }, { id: 's3', label: '工作区' },
+  ])
+  byId.s2.title = '正式标题'
+  refresh()
+  assert.equal(posted.at(-1)[1].label, '正式标题')
+  for (const row of Object.values(byId)) row.blank = true
+  refresh()
+  assert.deepEqual(posted.at(-1), [])
+})
+
 test('副屏预览把 DSH 会话运行状态上报给原生', () => {
   const posted = []
   const listeners = []
@@ -967,7 +997,8 @@ function shareFixture({ attach = true, text = '原分享备注', accept = true, 
   const events = []
   const drafts = []
   const rows = Array.from({ length: 7 }, (_, n) => ({ id: 's' + n, title: '会话 ' + n, updatedAt: new Date(1000 * n).toISOString() }))
-  rows.push({ id: 'child', title: '子会话', origin: 'subagent', updatedAt: 10 })
+  rows.push({ id: 'child', title: '子会话', origin: 'subagent', updatedAt: 9000 })
+  rows.push({ id: 'placeholder', displayTitle: '任意项目', blank: true, updatedAt: 10000 })
   const list = { phase: 'ready', ids: rows.map(s => s.id), byId: Object.fromEntries(rows.map(({ id, ...row }) => [id, row])) }
   let pending = batch
   let binding
