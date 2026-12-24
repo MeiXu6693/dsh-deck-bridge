@@ -957,9 +957,9 @@ function shareFixture({ attach = true, text = '原分享备注', accept = true, 
   const batch = { token: 'batch', text, files: attach ? [{ name: 'note.txt', mime: 'text/plain', bytes: bytes.length }] : [] }
   const events = []
   const drafts = []
-  const rows = Array.from({ length: 7 }, (_, n) => ({ sessionId: 's' + n, title: '会话 ' + n, updatedAt: n }))
-  rows.push({ sessionId: 'child', title: '子会话', origin: 'subagent', updatedAt: 10 })
-  const list = { phase: 'ready', ids: rows.map(s => s.sessionId), byId: Object.fromEntries(rows.map(s => [s.sessionId, s])) }
+  const rows = Array.from({ length: 7 }, (_, n) => ({ id: 's' + n, title: '会话 ' + n, updatedAt: n }))
+  rows.push({ id: 'child', title: '子会话', origin: 'subagent', updatedAt: 10 })
+  const list = { phase: 'ready', ids: rows.map(s => s.id), byId: Object.fromEntries(rows.map(({ id, ...row }) => [id, row])) }
   let pending = batch
   let binding
   const input = {
@@ -1033,6 +1033,9 @@ test('分享把附件与文字追加到选中会话的草稿，点击两次只�
   const targets = find(modal(), element => element.props['data-deck-share-targets'] === '')
   assert.deepEqual(texts(targets), ['新建会话', '会话 5', '会话 4', '会话 3', '会话 2', '会话 1'])
   click('会话 5')
+  const selected = modal()
+  assert.equal(button(selected, '会话 5').props.variant, 'primary')
+  assert.equal(button(selected, '会话 4').props.variant, 'outline')
   const confirm = button(modal(), '导入').props.onClick
   await Promise.all([confirm(), confirm()])
   assert.equal(drafts.length, 1)
