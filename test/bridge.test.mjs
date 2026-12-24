@@ -928,10 +928,11 @@ test('配置文件通过 Bridge 弹窗读取，用原版本保存修改', async 
       for (const listener of listeners) listener({ data: JSON.stringify({ id: request.id, ok: true, ...answer }) })
     },
   }
-  const { state, window, renderSettings } = setup({ documentBridge, document: { documentElement: { lang: 'zh-CN' } } })
+  const { state, renderSettings } = setup({ documentBridge, document: { documentElement: { lang: 'zh-CN' } } })
   assert.equal(state.registrations[1].spec.name, 'settings.action')
-  assert.equal(renderSettings(1), null)
-  assert.equal(window.DeckSettingsDocument.open(), true)
+  assert.equal(state.registrations[1].spec.id, 'open-document')
+  assert.ok(state.registrations[1].spec.priority < 0)
+  button(renderSettings(1), '打开配置文件').props.onClick()
   await new Promise(resolve => setTimeout(resolve, 0))
   const field = find(renderSettings(1), element => element.type === 'textarea')
   assert.equal(field.props.value, '- merge: {}')
