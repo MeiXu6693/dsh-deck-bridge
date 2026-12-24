@@ -1081,12 +1081,18 @@ test('正在等待的 hand_to_user 按钮只打开所属会话和调用', () => 
     block: { argsRaw: '{"message":"请在副屏登录"}' },
     ...registration.spec.inject('session-one'),
   }
-  const pending = render(registration.component({ ...props, phase: 'start' }))
+  const row = registration.component({ ...props, phase: 'start' })
+  assert.equal(row.props.open, true)
+  assert.equal(row.props.headerAccessory, undefined)
+  assert.equal(row.props.collapsedContent, undefined)
+  const pending = render(row)
   assert.ok(texts(pending).includes('请在副屏登录'))
   assert.ok(find(pending, ui('disclosure-row')), '手机行也走原生 DisclosureRow')
   button(pending, '我来操作').props.onClick()
   assert.deepEqual(messages, [{ sessionId: 'session-one', callId: 'call-first' }])
-  assert.equal(button(render(registration.component({ ...props, phase: 'result' }))), undefined)
+  const done = render(registration.component({ ...props, phase: 'result' }))
+  assert.equal(button(done), undefined)
+  assert.equal(texts(done).includes('请在副屏登录'), false)
   const withoutBridge = setup()
   assert.equal(withoutBridge.state.registrations.some(({ spec }) => spec.name === 'tool.call.toolview'), false)
 })
