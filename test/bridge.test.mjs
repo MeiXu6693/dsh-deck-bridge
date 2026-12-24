@@ -356,6 +356,15 @@ test('长值行尾最多占一半宽度，标题列不被挤成竖排', () => {
   assert.equal(runtime.children[1].props.style.maxWidth, undefined)
 })
 
+test('手机目录只在宿主支持时展示，点击打开原生授权页', () => {
+  const page = bridge => render(setup({ settings: {}, bridge }).state.registrations[0].component())
+  assert.equal(find(page({}), rowWith('手机目录')), undefined)
+  let opened = 0
+  const tree = page({ openDeviceDirectories() { opened++ } })
+  find(tree, rowWith('手机目录')).props.onClick()
+  assert.equal(opened, 1)
+})
+
 test('主页权限行整行可点并走 openPermissionTarget', () => {
   const opened = []
   const rows = [
