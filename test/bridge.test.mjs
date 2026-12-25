@@ -51,7 +51,7 @@ function setup(options = {}) {
       'data-ui': 'modal', onClose: props.onClose, description: props.description,
     }, props.title, props.description, props.children, props.footer) : null,
     Switch: (props) => React.createElement('button', {
-      type: 'button', 'data-ui': 'switch', role: 'switch', 'aria-checked': props.checked,
+      type: 'button', 'data-ui': 'switch', role: 'switch', disabled: props.disabled, 'aria-checked': props.checked,
       'aria-label': props.label, onClick: () => { props.onChange(!props.checked); },
     }),
     StateDot: (props) => React.createElement('span', {
@@ -263,7 +263,68 @@ function androidPage({ state, resetHooks }) {
   }
 }
 
-test('只有官方 CUA 详情页内联设备开关与两种连接方式', () => {
+test('三种连接独立，持久终端启用后才可修改，直接 Root 单独控制', async () => {
+  const calls = []
+  let enabled = false
+  const manager = {
+    async listBundles({ names }) {
+      assert.equal(names[0], '@deepseek-ai/dsh-experimental-terminal-bundle')
+      return { ok: true, value: [{ name: names[0], installed: false, enabled }] }
+    },
+  }
+  const settings = { operationScreen: 'secondary', phoneSources: { shizuku: true, wireless: true, root: false }, androidTerminal: 'off' }
+  const box = setup({
+    effects: true, settings,
+    context: { inject(keys, use) {
+      if (keys.includes('remote.pluginManager')) use({ remote: { pluginManager: manager }, effect(fn) { fn() } })
+    } },
+    bridge: {
+      setOperationScreen(value) { settings.operationScreen = value; return true },
+      setPhoneSource(key, on) { calls.push([key, on]); settings.phoneSources[key] = on; return { ok: true } },
+      setAndroidTerminal(mode) { calls.push(mode); settings.androidTerminal = mode; return true },
+    },
+  })
+  const page = androidPage(box)
+  const toggle = title => find(find(page(), rowWith(title)), ui('switch')).props
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  assert.equal(find(page(), rowWith('手机控制')), undefined)
+  await tick()
+  assert.ok(texts(page()).some(t => t.includes('启用「持久终端」')))
+  for (const title of ['手机连接', 'Android 终端']) assert.ok(find(page(), n => n.type === 'h4' && texts(n).includes(title)))
+  assert.equal(find(page(), ui('segmented')).props['data-value'], 'secondary')
+  find(page(), n => n.props?.['data-option'] === 'main').props.onClick()
+  assert.equal(settings.operationScreen, 'secondary')
+  button(find(page(), ui('modal')), '取消').props.onClick()
+  assert.equal(settings.operationScreen, 'secondary')
+  find(page(), n => n.props?.['data-option'] === 'main').props.onClick()
+  button(find(page(), ui('modal')), '切换到主屏').props.onClick()
+  assert.equal(find(page(), ui('segmented')).props['data-value'], 'main')
+  find(page(), n => n.props?.['data-option'] === 'secondary').props.onClick()
+  assert.equal(settings.operationScreen, 'secondary')
+  assert.equal(find(page(), ui('modal')), undefined)
+  assert.equal(toggle('启用').disabled, true)
+  toggle('启用').onClick()
+  assert.deepEqual(calls, [])
+  enabled = true
+  page()
+  await tick()
+  assert.equal(toggle('启用').disabled, false)
+  toggle('启用').onClick()
+  await tick()
+  assert.equal(toggle('优先使用 Root').disabled, true)
+  toggle('Root').onClick()
+  assert.equal(toggle('优先使用 Root').disabled, false)
+  toggle('优先使用 Root').onClick()
+  await tick()
+  assert.deepEqual(calls, ['helper', ['root', true], 'root'])
+  for (const name of ['Shizuku', '无线调试', 'Root']) assert.equal(toggle(name)['aria-checked'], true)
+  enabled = false
+  toggle('启用').onClick()
+  await tick()
+  assert.equal(settings.androidTerminal, 'root')
+})
+
+test('旧客户端仅在官方 CUA 详情页内联设备开关与两种连接方式', () => {
   const calls = []
   const box = setup({
     settings: { phoneAuth: true, phoneControl: { enabled: true }, permissionGroups },
@@ -354,6 +415,15 @@ test('长值行尾最多占一半宽度，标题列不被挤成竖排', () => {
   const runtime = find(tree, rowWith('DSH 运行时'))
   assert.ok(runtime, '缺少运行时行')
   assert.equal(runtime.children[1].props.style.maxWidth, undefined)
+})
+
+test('手机目录只在宿主支持时展示，点击打开原生授权页', () => {
+  const page = bridge => render(setup({ settings: {}, bridge }).state.registrations[0].component())
+  assert.equal(find(page({}), rowWith('手机目录')), undefined)
+  let opened = 0
+  const tree = page({ openDeviceDirectories() { opened++ } })
+  find(tree, rowWith('手机目录')).props.onClick()
+  assert.equal(opened, 1)
 })
 
 test('主页权限行整行可点并走 openPermissionTarget', () => {
@@ -684,6 +754,36 @@ test('断连不重放，未安装语音插件时仍返回安装提示', async ()
 })
 
 
+test('分享缓存按会话身份过滤空白占位，工作区名不充当会话标题', () => {
+  const posted = []
+  const byId = {
+    placeholder: { blank: true, displayTitle: '旅行计划', updatedAt: 5 },
+    s1: { blank: false, title: '旅行计划', updatedAt: 4 },
+    s2: { blank: false, displayTitle: '旅行计划', updatedAt: 3 },
+    s3: { blank: false, title: '工作区', updatedAt: 2 },
+  }
+  let refresh
+  setup({
+    previewSessions: { postMessage: raw => posted.push(JSON.parse(raw).recent) },
+    context: {
+      sessions: { list: {
+        getSnapshot: () => ({ phase: 'ready', ids: Object.keys(byId), byId }),
+        subscribe(fn) { refresh = fn },
+      } },
+      workspaces: { list: { getSnapshot: () => ({ archivedSessionIds: [] }) } },
+    },
+  })
+  assert.deepEqual(posted.at(-1), [
+    { id: 's1', label: '旅行计划' }, { id: 's2', label: '会话 s2' }, { id: 's3', label: '工作区' },
+  ])
+  byId.s2.title = '正式标题'
+  refresh()
+  assert.equal(posted.at(-1)[1].label, '正式标题')
+  for (const row of Object.values(byId)) row.blank = true
+  refresh()
+  assert.deepEqual(posted.at(-1), [])
+})
+
 test('副屏预览把 DSH 会话运行状态上报给原生', () => {
   const posted = []
   const listeners = []
@@ -958,7 +1058,8 @@ function shareFixture({ attach = true, text = '原分享备注', accept = true, 
   const events = []
   const drafts = []
   const rows = Array.from({ length: 7 }, (_, n) => ({ id: 's' + n, title: '会话 ' + n, updatedAt: new Date(1000 * n).toISOString() }))
-  rows.push({ id: 'child', title: '子会话', origin: 'subagent', updatedAt: 10 })
+  rows.push({ id: 'child', title: '子会话', origin: 'subagent', updatedAt: 9000 })
+  rows.push({ id: 'placeholder', displayTitle: '任意项目', blank: true, updatedAt: 10000 })
   const list = { phase: 'ready', ids: rows.map(s => s.id), byId: Object.fromEntries(rows.map(({ id, ...row }) => [id, row])) }
   let pending = batch
   let binding
@@ -1294,7 +1395,7 @@ test('官方首次使用说明显示风险要点并把原选项标签提交回�
   }))
   assert.ok(texts(element).includes('新功能：自动电脑操作'))
   assert.ok(texts(element).some(text => text.includes('按应用授权')))
-  assert.ok(texts(element).some(text => text.includes('副屏操作')))
+  assert.ok(texts(element).some(text => text.includes('默认在副屏操作')))
   assert.ok(texts(element).some(text => text.includes('随时停止')))
   const action = find(element, ui('button'))
   assert.ok(action, '首次说明应有确认按钮')
