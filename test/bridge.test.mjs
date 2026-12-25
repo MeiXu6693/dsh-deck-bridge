@@ -51,7 +51,7 @@ function setup(options = {}) {
       'data-ui': 'modal', onClose: props.onClose, description: props.description,
     }, props.title, props.description, props.children, props.footer) : null,
     Switch: (props) => React.createElement('button', {
-      type: 'button', 'data-ui': 'switch', role: 'switch', 'aria-checked': props.checked,
+      type: 'button', 'data-ui': 'switch', role: 'switch', disabled: props.disabled, 'aria-checked': props.checked,
       'aria-label': props.label, onClick: () => { props.onChange(!props.checked); },
     }),
     StateDot: (props) => React.createElement('span', {
@@ -263,23 +263,52 @@ function androidPage({ state, resetHooks }) {
   }
 }
 
-test('Root 初始化和 Android 终端分别由用户开启', () => {
+test('三种连接独立，持久终端启用后才可修改，直接 Root 单独控制', async () => {
   const calls = []
-  const page = androidPage(setup({
-    settings: { phoneAuth: true, phoneControl: { enabled: true }, rootHint: '检测到 su', androidTerminal: 'off' },
-    bridge: {
-      grantRoot() { calls.push('root'); return { ok: true, action: 'root' } },
-      setAndroidTerminal(mode) { calls.push(mode); return true },
+  let enabled = false
+  const manager = {
+    async listBundles({ names }) {
+      assert.equal(names[0], '@deepseek-ai/dsh-experimental-terminal-bundle')
+      return { ok: true, value: [{ name: names[0], installed: false, enabled }] }
     },
-  }))
-  const tree = page()
+  }
+  const settings = { phoneSources: { shizuku: true, wireless: true, root: false }, androidTerminal: 'off' }
+  const box = setup({
+    effects: true, settings,
+    context: { inject(keys, use) {
+      if (keys.includes('remote.pluginManager')) use({ remote: { pluginManager: manager }, effect(fn) { fn() } })
+    } },
+    bridge: {
+      setPhoneSource(key, on) { calls.push([key, on]); settings.phoneSources[key] = on; return { ok: true } },
+      setAndroidTerminal(mode) { calls.push(mode); settings.androidTerminal = mode; return true },
+    },
+  })
+  const page = androidPage(box)
+  const toggle = title => find(find(page(), rowWith(title)), ui('switch')).props
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  assert.equal(find(page(), rowWith('手机控制')), undefined)
+  await tick()
+  assert.ok(texts(page()).some(t => t.includes('启用「持久终端」')))
+  assert.equal(toggle('Android 终端').disabled, true)
+  toggle('Android 终端').onClick()
   assert.deepEqual(calls, [])
-  find(tree, rowWith('Root')).props.onClick()
-  assert.deepEqual(calls, ['root'])
-  const terminal = find(tree, rowWith('Android 终端'))
-  assert.equal(find(terminal, ui('segmented')).props['data-value'], 'off')
-  find(terminal, el => el.props['data-option'] === 'helper').props.onClick()
-  assert.deepEqual(calls, ['root', 'helper'])
+  enabled = true
+  page()
+  await tick()
+  assert.equal(toggle('Android 终端').disabled, false)
+  toggle('Android 终端').onClick()
+  await tick()
+  assert.equal(toggle('优先使用 Root').disabled, true)
+  toggle('Root').onClick()
+  assert.equal(toggle('优先使用 Root').disabled, false)
+  toggle('优先使用 Root').onClick()
+  await tick()
+  assert.deepEqual(calls, ['helper', ['root', true], 'root'])
+  for (const name of ['Shizuku', '无线调试', 'Root']) assert.equal(toggle(name)['aria-checked'], true)
+  enabled = false
+  toggle('Android 终端').onClick()
+  await tick()
+  assert.equal(settings.androidTerminal, 'root')
 })
 
 test('旧客户端仅在官方 CUA 详情页内联设备开关与两种连接方式', () => {
