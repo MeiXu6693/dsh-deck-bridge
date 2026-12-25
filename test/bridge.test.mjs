@@ -272,13 +272,14 @@ test('三种连接独立，持久终端启用后才可修改，直接 Root 单�
       return { ok: true, value: [{ name: names[0], installed: false, enabled }] }
     },
   }
-  const settings = { phoneSources: { shizuku: true, wireless: true, root: false }, androidTerminal: 'off' }
+  const settings = { operationScreen: 'secondary', phoneSources: { shizuku: true, wireless: true, root: false }, androidTerminal: 'off' }
   const box = setup({
     effects: true, settings,
     context: { inject(keys, use) {
       if (keys.includes('remote.pluginManager')) use({ remote: { pluginManager: manager }, effect(fn) { fn() } })
     } },
     bridge: {
+      setOperationScreen(value) { settings.operationScreen = value; return true },
       setPhoneSource(key, on) { calls.push([key, on]); settings.phoneSources[key] = on; return { ok: true } },
       setAndroidTerminal(mode) { calls.push(mode); settings.androidTerminal = mode; return true },
     },
@@ -289,14 +290,26 @@ test('三种连接独立，持久终端启用后才可修改，直接 Root 单�
   assert.equal(find(page(), rowWith('手机控制')), undefined)
   await tick()
   assert.ok(texts(page()).some(t => t.includes('启用「持久终端」')))
-  assert.equal(toggle('Android 终端').disabled, true)
-  toggle('Android 终端').onClick()
+  for (const title of ['手机连接', 'Android 终端']) assert.ok(find(page(), n => n.type === 'h4' && texts(n).includes(title)))
+  assert.equal(find(page(), ui('segmented')).props['data-value'], 'secondary')
+  find(page(), n => n.props?.['data-option'] === 'main').props.onClick()
+  assert.equal(settings.operationScreen, 'secondary')
+  button(find(page(), ui('modal')), '取消').props.onClick()
+  assert.equal(settings.operationScreen, 'secondary')
+  find(page(), n => n.props?.['data-option'] === 'main').props.onClick()
+  button(find(page(), ui('modal')), '切换到主屏').props.onClick()
+  assert.equal(find(page(), ui('segmented')).props['data-value'], 'main')
+  find(page(), n => n.props?.['data-option'] === 'secondary').props.onClick()
+  assert.equal(settings.operationScreen, 'secondary')
+  assert.equal(find(page(), ui('modal')), undefined)
+  assert.equal(toggle('启用').disabled, true)
+  toggle('启用').onClick()
   assert.deepEqual(calls, [])
   enabled = true
   page()
   await tick()
-  assert.equal(toggle('Android 终端').disabled, false)
-  toggle('Android 终端').onClick()
+  assert.equal(toggle('启用').disabled, false)
+  toggle('启用').onClick()
   await tick()
   assert.equal(toggle('优先使用 Root').disabled, true)
   toggle('Root').onClick()
@@ -306,7 +319,7 @@ test('三种连接独立，持久终端启用后才可修改，直接 Root 单�
   assert.deepEqual(calls, ['helper', ['root', true], 'root'])
   for (const name of ['Shizuku', '无线调试', 'Root']) assert.equal(toggle(name)['aria-checked'], true)
   enabled = false
-  toggle('Android 终端').onClick()
+  toggle('启用').onClick()
   await tick()
   assert.equal(settings.androidTerminal, 'root')
 })
@@ -1382,7 +1395,7 @@ test('官方首次使用说明显示风险要点并把原选项标签提交回�
   }))
   assert.ok(texts(element).includes('新功能：自动电脑操作'))
   assert.ok(texts(element).some(text => text.includes('按应用授权')))
-  assert.ok(texts(element).some(text => text.includes('副屏操作')))
+  assert.ok(texts(element).some(text => text.includes('默认在副屏操作')))
   assert.ok(texts(element).some(text => text.includes('随时停止')))
   const action = find(element, ui('button'))
   assert.ok(action, '首次说明应有确认按钮')
