@@ -266,18 +266,20 @@ function androidPage({ state, resetHooks }) {
 test('Root 初始化和 Android 终端分别由用户开启', () => {
   const calls = []
   const page = androidPage(setup({
-    settings: { phoneAuth: true, phoneControl: { enabled: true }, rootHint: '检测到 su', androidTerminal: false },
+    settings: { phoneAuth: true, phoneControl: { enabled: true }, rootHint: '检测到 su', androidTerminal: 'off' },
     bridge: {
       grantRoot() { calls.push('root'); return { ok: true, action: 'root' } },
-      setAndroidTerminalEnabled(on) { calls.push(on); return true },
+      setAndroidTerminal(mode) { calls.push(mode); return true },
     },
   }))
   const tree = page()
   assert.deepEqual(calls, [])
   find(tree, rowWith('Root')).props.onClick()
   assert.deepEqual(calls, ['root'])
-  find(find(tree, rowWith('Android 终端')), ui('switch')).props.onClick()
-  assert.deepEqual(calls, ['root', true])
+  const terminal = find(tree, rowWith('Android 终端'))
+  assert.equal(find(terminal, ui('segmented')).props['data-value'], 'off')
+  find(terminal, el => el.props['data-option'] === 'helper').props.onClick()
+  assert.deepEqual(calls, ['root', 'helper'])
 })
 
 test('旧客户端仅在官方 CUA 详情页内联设备开关与两种连接方式', () => {
