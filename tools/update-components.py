@@ -41,12 +41,15 @@ def prepare(channel):
         return
 
     current = package['version']
-    if channel == "latest" and not version(current)[3]:
+    current_stable = version(current)[3]
+    if channel == "latest" and not current_stable:
         raise RuntimeError("Promote Bridge to a stable version first")
     published = tags(package['name'])
     if current != published.get(channel, published['latest']):
-        raise RuntimeError('Finish the pending Bridge release first')
-    # Do not auto-publish unrelated work in progress on either branch.
+        # With a single main branch, a stable main can start the next dev line.
+        if not (channel == 'dev' and current_stable and current == published['latest']):
+            raise RuntimeError('Finish the pending Bridge release first')
+    # Do not auto-publish unrelated work in progress on main.
     subprocess.run(['git', 'diff', '--exit-code', '--quiet', 'v' + current, 'HEAD',
                     '--', '.', ':(exclude).github', ':(exclude)tools',
                     ':(exclude)*.md'], check=True)
