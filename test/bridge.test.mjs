@@ -263,7 +263,24 @@ function androidPage({ state, resetHooks }) {
   }
 }
 
-test('只有官方 CUA 详情页内联设备开关与两种连接方式', () => {
+test('Root 初始化和 Android 终端分别由用户开启', () => {
+  const calls = []
+  const page = androidPage(setup({
+    settings: { phoneAuth: true, phoneControl: { enabled: true }, rootHint: '检测到 su', androidTerminal: false },
+    bridge: {
+      grantRoot() { calls.push('root'); return { ok: true, action: 'root' } },
+      setAndroidTerminalEnabled(on) { calls.push(on); return true },
+    },
+  }))
+  const tree = page()
+  assert.deepEqual(calls, [])
+  find(tree, rowWith('Root')).props.onClick()
+  assert.deepEqual(calls, ['root'])
+  find(find(tree, rowWith('Android 终端')), ui('switch')).props.onClick()
+  assert.deepEqual(calls, ['root', true])
+})
+
+test('旧客户端仅在官方 CUA 详情页内联设备开关与两种连接方式', () => {
   const calls = []
   const box = setup({
     settings: { phoneAuth: true, phoneControl: { enabled: true }, permissionGroups },
