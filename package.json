@@ -30,6 +30,7 @@
   },
   "files": [
     "lib/index.js",
+    "lib/remote.js",
     "lib/client.js",
     "lib/phone-channel.cjs",
     "package.json",
