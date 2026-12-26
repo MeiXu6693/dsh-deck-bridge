@@ -1,6 +1,6 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.6.14-dev.2",
+  "version": "0.6.14-dev.3",
   "description": "Android Use for DSH Deck: settings, touch navigation and the Android Computer Use provider",
   "type": "module",
   "main": "lib/index.js",
