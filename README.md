@@ -20,7 +20,9 @@ DSH 宿主提供 `cua-runtime` 和官方应用授权记录。官方 `ui-cua` 客
 
 在电脑运行的 DSH 中安装本组合包和 ds-harness-remote，登录 Remote 后启用 Host、Computer Use。在 Remote 的「第三方插件授权」中允许本包的 `stream dsh-deck-bridge/phone`。仅授权自己信任的设备和插件。主机需要支持 [plugin.stream.v1](https://github.com/liguobao/ds-harness-remote/blob/main/docs/plugin-integration.md)。不需为 Deck 另开端口。
 
-在 Deck 中选择同账号的主机和会话，点「使用手机」。手机确定是否提供应用列表，并对具体应用单独授权。切换会话、断开或停止控制会撤销本次绑定。没有该流时仍可在支持 Harness v3 的主机上聊天。电脑端不获得手机本机接口的地址或凭据。
+在 Deck 中选择同账号的主机和会话。在远程网页中打开「Deck 设置 → 手机控制与插件更新」，点「允许当前会话使用手机」。手机确定是否提供应用列表，并对具体应用单独授权。切换会话、断开或停止控制会撤销本次绑定。没有该流时仍可在支持 Harness v3 的主机上聊天。电脑端不获得手机本机接口的地址或凭据。
+
+主机页面由上游 Worker 分段加密转发，Worker 可读取网页内容。控制流使用上游的加密插件通道。首次安装需要在主机的 DSH 插件页完成，远程更新受主机版本及插件来源限制。
 
 点击 DSH 运行通知，或进入「Deck 设置 → 运行位置」切换。要在已安装的本地 DSH 看到此设置，也需在本地更新组合包和 Deck 客户端。
 
