@@ -892,6 +892,54 @@ test('更新按钮检查运行时、Android Use 插件与 APK，插件进入一�
   assert.deepEqual(calls, [['check', 'latest'], ['download', 'plugin'], ['download', 'apk'], ['download', 'all']])
 })
 
+test('每日检查开关默认开启，可关闭，手动检查照常工作', () => {
+  const settings = { runtimeChannel: 'alpha' }
+  let manual = 0
+  const { renderSettings } = setup({ settings, bridge: {
+    setDailyDeckUpdates(enabled) { settings.dailyUpdates = enabled; return true },
+    checkDeckUpdates() { manual++; return true },
+    downloadDeckUpdate() { return true },
+  } })
+  button(find(renderSettings(), rowWith('DSH 运行时')), '检查更新').props.onClick()
+  const toggle = () => find(find(renderSettings(), rowWith('每日自动检测更新')), ui('switch'))
+  assert.equal(toggle().props['aria-checked'], true)
+  toggle().props.onClick()
+  assert.equal(toggle().props['aria-checked'], false)
+  button(find(renderSettings(), ui('modal')), '重新检查').props.onClick()
+  assert.equal(manual, 2)
+})
+
+test('每日弹窗忽略待核对和失败项，单项也提醒，超时不下载', () => {
+  let pending = true
+  const timers = new Map()
+  const calls = []
+  const { state, renderSettings } = setup({
+    effects: true, document: { addEventListener() {}, removeEventListener() {} },
+    setTimeout(cb, ms) { timers.set(cb, ms); return cb }, clearTimeout(cb) { timers.delete(cb) },
+    bridge: {
+      dailyDeckUpdates() {
+        if (!pending) return null
+        pending = false
+        return JSON.stringify({ action: 'daily-once', rows: {
+          runtime: { phase: 'verify' }, plugin: { phase: 'checkfailed' }, apk: { phase: 'available', version: '1.2.3' },
+        } })
+      },
+      downloadDeckUpdate(key) { calls.push(key); return true },
+    },
+  })
+  const index = state.registrations.findIndex(r => r.spec.name === 'shell.overlay')
+  renderSettings(index)
+  const modal = renderSettings(index)
+  assert.ok(texts(modal).includes('APP 版本'))
+  assert.ok(!texts(modal).includes('DSH 运行时'))
+  assert.ok(button(modal, '一键下载'))
+  const close = [...timers].find(([, ms]) => ms === 15000)[0]
+  close()
+  assert.equal(renderSettings(index), null)
+  assert.deepEqual(calls, [])
+  state.effects.forEach(cleanup => cleanup())
+})
+
 test('只要运行时可更新且其他项已检查，就可一键更新', () => {
   const calls = []
   const rows = {
