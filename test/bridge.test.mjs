@@ -108,6 +108,8 @@ function setup(options = {}) {
     DeckSettingsDocumentBridge: options.documentBridge,
     DeckPhoneHandoffBridge: options.handoffBridge,
     DeckPreviewSessions: options.previewSessions,
+    DeckRemoteSettings: options.remoteSettings,
+    DeckLocationPicker: options.locationPicker,
     DeckPreviewVoiceStatus: options.previewVoice,
   }
   if (options.settings !== undefined || options.bridge) {
@@ -1515,4 +1517,38 @@ test('插件行借当前 pluginManager Remote 查询和更新同一组合包，�
   check.props.onClick()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(replies.shift()[1].error, 'registry unavailable')
+})
+
+test('远程设置只通过 DSH 更新已确认的 Android Use，重载、重复提交和只读来源均受限', async () => {
+  const replies = [], updates = [], disposers = []
+  const port = { postMessage: message => replies.push(message) }
+  const row = { name: 'dsh-deck-bridge', version: '1.0.0', installed: true, enabled: true, update: 'registry' }
+  const manager = {
+    async listBundles() { return { ok: true, value: [row] } },
+    async updateBundle(name, target) {
+      updates.push([name, target])
+      return { ok: true, value: { to: target, result: { changed: true } } }
+    },
+  }
+  setup({ remoteSettings: port, locationPicker: { postMessage() {} }, context: {
+    effect(fn) { disposers.push(fn()) },
+    inject(keys, use) {
+      if (keys.includes('remote.pluginManager')) use({ remote: { pluginManager: manager }, effect() {} })
+    },
+  } })
+  assert.equal(replies.shift(), 'update-ready')
+  const request = (from, target) => port.onmessage({ data: JSON.stringify({ op: 'update', id: crypto.randomUUID(), from, target }) })
+  await request('1.0.0', 'https://example.com')
+  assert.equal(replies.length, 0)
+  await request('0.9.0', '1.1.0')
+  assert.equal(JSON.parse(replies.shift()).ok, false)
+  row.readOnlyReason = 'system'
+  await request('1.0.0', '1.1.0')
+  assert.equal(JSON.parse(replies.shift()).ok, false)
+  delete row.readOnlyReason
+  await Promise.all([request('1.0.0', '1.1.0'), request('1.0.0', '1.1.0')])
+  assert.equal(JSON.parse(replies.shift()).ok, true)
+  assert.deepEqual(updates, [['dsh-deck-bridge', '1.1.0']])
+  for (const dispose of disposers) dispose?.()
+  assert.equal(port.onmessage, null)
 })
