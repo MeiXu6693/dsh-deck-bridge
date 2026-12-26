@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { installRemote } from '../lib/remote.js'
+
+async function fixture() {
+  let accept, bridge, cleanup
+  const scope = {
+    registerPluginStream(owner, name, handler) {
+      assert.equal(name, 'dsh-deck-bridge/phone')
+      accept = handler
+      return () => {}
+    },
+  }
+  installRemote({}, {
+    get: () => scope,
+    effect: callback => { cleanup = callback() },
+    provide: (key, value) => { if (key === 'deckPhoneBridge') bridge = value },
+  })
+  const controller = new AbortController()
+  let receive
+  const sent = []
+  const stream = {
+    signal: controller.signal,
+    read() { return new Promise(resolve => { receive = resolve }) },
+    async write(data) { sent.push(JSON.parse(Buffer.from(data).toString())) },
+    close() { controller.abort(); receive(null) },
+  }
+  const done = accept(stream, {})
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  async function send(frame) {
+    receive(Buffer.from(JSON.stringify(frame) + '\n'))
+    await tick()
+  }
+  await tick()
+  await send({ op: 'bind', session: 'test', v: 1 })
+  assert.equal(sent[0].op, 'bound')
+  assert.equal(sent[1].method, 'phone/capabilities')
+  const { transport, webHost } = bridge.open()
+  const scopeFor = id => ({ hostId: webHost, sessionId: id, agent: { session: { id } } })
+  const call = id => transport.rpc('tools/list', {}, scopeFor(id))
+  const end = async () => { stream.close(); await done; cleanup(); await transport.close() }
+  return { call, send, tick, sent, end, controller }
+}
+
+test('phone stream verifies capability reply and limits tools to the bound session', async () => {
+  const { call, send, tick, sent, end } = await fixture()
+  try {
+    await assert.rejects(call('test'), { code: 'PHONE_NOT_CONNECTED' })
+    await send({ op: 'reply', id: sent[1].id, result: { schemaVersion: 1, tools: ['phone_list_apps'] } })
+    await assert.rejects(call('other'), { code: 'PHONE_NOT_CONNECTED' })
+    const result = call('test')
+    await tick()
+    assert.equal(sent[2].method, 'tools/list')
+    await send({ op: 'reply', id: sent[2].id, result: { tools: [] } })
+    assert.deepEqual(await result, { tools: [] })
+  } finally { await end() }
+  await assert.rejects(call('test'), { code: 'CLOSED' })
+})
+
+test('incompatible phone is disconnected before it can offer tools', async () => {
+  const { call, send, sent, controller, end } = await fixture()
+  try {
+    await send({ op: 'reply', id: sent[1].id, result: { schemaVersion: 1, tools: [] } })
+    assert.equal(controller.signal.aborted, true)
+    await assert.rejects(call('test'), { code: 'PHONE_NOT_CONNECTED' })
+  } finally { await end() }
+})

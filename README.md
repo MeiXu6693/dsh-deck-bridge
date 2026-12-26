@@ -52,3 +52,5 @@ npm test
 开发和发版统一在 main，不再维护 dev 分支。需要立即同步时，从 main 运行 Bundle component updates，默认更新 dev；正式发布需获得授权并手动选择 latest，只使用正式组件。发布标签区分渠道：`vX.Y.Z-dev.N` 发布到 npm `dev` 和 GitHub pre-release，`vX.Y.Z` 发布到 npm `latest`。若标签已推送而发布失败，在 release 工作流重试已有标签。
 
 使用新版 DSH 的 registry 更新方式时，Deck 在手机核对版本并征求确认，再通过已登录的 DSH Web 插件管理器更新 Android Use。主机未提供插件管理器、安装来源只读或版本已变时不会自动安装。
+
+手机同意会话绑定后，插件以 phone/capabilities 检查手机端工具服务。此检查只读取协议版本和工具名称，不会列出已安装应用或采集屏幕。检查成功后才向该会话提供工具。
