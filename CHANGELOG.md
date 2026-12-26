@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.6.14-dev.1
+
+- 更新 dsh-cua-android 0.1.7-dev.1，复用原有权限补丁，支持 DSH 0.4.0-alpha.2、alpha.3 和 rc.1。
+
 ## 0.6.13
 
 - 更新 dsh-deck-touch 0.2.9。
