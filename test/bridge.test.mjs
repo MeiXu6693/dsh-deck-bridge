@@ -1824,6 +1824,8 @@ test('反馈默认不附会话，提交前取消不发送，回执可复制', as
   const modal = () => find(renderSettings(), ui('modal'))
   open()
   assert.ok(texts(modal()).includes('不附会话'))
+  assert.match(texts(modal()).join(''), /发送给 Deck 开发者。反馈保留 30 天/)
+  assert.doesNotMatch(texts(modal()).join(''), /cloudflare|workers\.dev/i)
   assert.equal(button(modal(), '提交反馈').props.disabled, true)
   button(modal(), '取消').props.onClick()
   assert.deepEqual(calls.map(x => x[0]), ['discard'])
@@ -1907,4 +1909,68 @@ test('每次读取生成新服务代理也能更新，连接编号变化时停�
   await update()
   assert.equal(JSON.parse(replies.at(-1)).ok, false)
   assert.deepEqual(updates, [['dsh-deck-bridge', '1.1.0']])
+})
+
+test('配置摘要只按用户选择读取，在本地和远程发送相同的预览内容，可取消附加', async () => {
+  for (const remote of [false, true]) {
+    const calls = [], sent = []
+    const manager = { async listBundles() {
+      calls.push('bundles')
+      return { ok: true, value: [
+        { name: '@demo/tool', version: '1.2.3', enabled: true, installed: true, source: '/private/file' },
+        { name: 'sample', version: '4.0.0', enabled: false, installed: true },
+        { name: 'missing', installed: false, enabled: false },
+      ] }
+    } }
+    const settings = { async describe() {
+      calls.push('settings')
+      return { ok: true, value: { namespaces: [{
+        ns: 'terminal', user: { enabled: true, saveEnabled: false, token: 'private', other: { config: 'private' } },
+        value: { key: 'private' },
+      }] } }
+    } }
+    const { renderSettings } = setup({ settings: { runtimeVersion: '0.3.0-rc.5' },
+      remoteSettings: remote ? { postMessage() {} } : undefined,
+      context: { remote: { settings }, inject(keys, use) {
+        if (keys.includes('remote.pluginManager')) use({ remote: { pluginManager: manager }, effect() {} })
+      } },
+      devicePanel: { request: async (action, data) => {
+        if (action === 'submit') sent.push(data)
+        return { id: 'DECK-0123456789ABCDEF0123' }
+      } },
+    })
+    const modal = () => find(renderSettings(), ui('modal'))
+    find(renderSettings(), rowWith('问题反馈')).props.onClick()
+    find(modal(), n => n.type === 'textarea').props.onChange({ target: { value: 'fixture' } })
+    assert.deepEqual(calls, [])
+    await button(modal(), '添加').props.onClick()
+    assert.deepEqual(calls, ['bundles', 'settings'])
+    assert.equal(sent.length, 0)
+    const summary = texts(find(modal(), n => n.type === 'pre')).join('')
+    assert.match(summary, /@demo\/tool@1\.2\.3  已启用/)
+    assert.match(summary, /sample@4\.0\.0  已停用/)
+    assert.match(summary, /terminal  enabled=true, saveEnabled=false/)
+    assert.doesNotMatch(summary, /missing|private|token|file/)
+    assert.equal(summary.includes('0.3.0-rc.5'), !remote)
+    button(modal(), '取消附加').props.onClick()
+    assert.doesNotMatch(texts(modal()).join(''), /@demo/)
+    if (remote) await button(modal(), '添加').props.onClick()
+    await button(modal(), '提交反馈').props.onClick()
+    assert.deepEqual(sent.map(r => r.message), [remote ? 'fixture\n\n' + summary : 'fixture'])
+  }
+})
+
+test('无法读取配置时不会自动附加任何内容或阻止仅文字提交', async () => {
+  const sent = []
+  const { renderSettings } = setup({ devicePanel: { request: async (action, data) => {
+    if (action === 'submit') sent.push(data.message)
+    return { id: 'DECK-0123456789ABCDEF0123' }
+  } } })
+  const modal = () => find(renderSettings(), ui('modal'))
+  find(renderSettings(), rowWith('问题反馈')).props.onClick()
+  await button(modal(), '添加').props.onClick()
+  assert.match(texts(modal()).join(''), /无法读取当前 DSH 配置/)
+  find(modal(), n => n.type === 'textarea').props.onChange({ target: { value: 'text only' } })
+  await button(modal(), '提交反馈').props.onClick()
+  assert.deepEqual(sent, ['text only'])
 })
