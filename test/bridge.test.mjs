@@ -1516,7 +1516,53 @@ test('插件行借当前 pluginManager Remote 查询和更新同一组合包，�
   available = false
   check.props.onClick()
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(replies.shift()[1].error, 'registry unavailable')
+  const failed = replies.shift()[1]
+  assert.equal(failed.ok, false)
+  assert.equal(failed.reason, 'versions')
+  assert.match(failed.error, /npm.*Android Use.*版本列表/)
+})
+
+test('远程更新区分缺少的服务、源超时和回退，不传出主机原始报错', async () => {
+  const replies = []
+  const port = { postMessage: raw => { if (raw.startsWith('{')) replies.push(JSON.parse(raw)) } }
+  const row = { name: 'dsh-deck-bridge', installed: true, enabled: true, update: 'registry', version: '1.0.0' }
+  let update
+  const manager = {
+    async listBundles() { return { ok: true, value: [row] } },
+    async listVersions() { return { ok: true, value: { status: 'refused', problem: 'network', reason: 'pnpm view timed out after 20000ms' } } },
+    async updateBundle() { return { ok: true, value: update } },
+  }
+  setup({ remoteSettings: port, locationPicker: { postMessage() {} }, context: {
+    effect(fn) { fn() },
+    inject(keys, use) { if (keys.includes('remote.pluginManager')) use({ remote: { pluginManager: manager }, effect() {} }) },
+  } })
+  async function expect(reason, check = false) {
+    const id = crypto.randomUUID()
+    const op = check ? { op: 'check' } : { op: 'update', from: '1.0.0', target: '1.1.0' }
+    await port.onmessage({ data: JSON.stringify({ ...op, id }) })
+    assert.deepEqual(replies.shift(), { id, ok: false, reason })
+  }
+  await expect('versionTimeout', true)
+  for (const [services, reason] of [
+    ['computerUse, deckPhoneBridge, cuaEnabled', 'phoneAndCua'],
+    ['computerUse', 'cua'], ['cuaEnabled', 'cua'], ['deckPhoneBridge', 'phoneBridge'],
+  ]) {
+    update = { result: { application: 'failed', stage: 'enable', error: {
+      diagnostic: '/private/fixture dsh-cua-android: pending (waiting for services: ' + services + ')' } } }
+    await expect(reason)
+  }
+  update = { result: { application: 'failed', stage: 'enable', error: { diagnostic: 'unrelated /private/fixture' } } }
+  await expect('activation')
+  update.restore = { changed: true, application: 'applied' }
+  await expect('rolledBack')
+  update.restore = { application: 'failed' }
+  await expect('restoreFailed')
+  update = { result: { application: 'cancelled' } }
+  await expect('cancelled')
+  row.enabled = false
+  await expect('disabled')
+  row.installed = false
+  await expect('missing')
 })
 
 test('远程设置只通过 DSH 更新已确认的 Android Use，重载、重复提交和只读来源均受限', async () => {
@@ -1603,6 +1649,23 @@ test('远程共用 DSH 更新弹窗，检查及更新只包含当前主机插件
   button(modal, '一键更新').props.onClick()
   button(modal, '重新检查').props.onClick()
   assert.deepEqual(calls, ['latest', 'plugin', 'apk', 'all', 'latest'])
+})
+
+test('版本已选定后更新失败不会显示成检查失败，也不会开放重复安装', () => {
+  const rows = { plugin: { phase: 'checkfailed', current: '1.0.0', version: '1.0.1', message: '自动电脑操作未就绪' } }
+  const { renderSettings } = setup({
+    remoteSettings: { postMessage() {} },
+    bridge: {
+      getDeviceSettings: () => JSON.stringify({ runtimeAvailable: false, deckUpdates: { channel: 'latest', rows } }),
+      checkDeckUpdates: () => true, downloadDeckUpdate: () => assert.fail('no repeated install'),
+    },
+  })
+  button(find(renderSettings(), rowWith('APP 版本')), '检查更新').props.onClick()
+  const modal = find(renderSettings(), ui('modal'))
+  const text = texts(find(modal, rowWith('Android Use 插件'))).join(' ')
+  assert.match(text, /更新未完成.*自动电脑操作未就绪/)
+  assert.doesNotMatch(text, /检查失败/)
+  assert.equal(button(modal, '一键更新').props.disabled, true)
 })
 
 test('远程只读检查与本地使用同一个插件管理器，不接受检查中夹带的写请求', async () => {
