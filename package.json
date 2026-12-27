@@ -1,6 +1,6 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.6.15",
+  "version": "0.6.16-dev.1",
   "description": "Android Use for DSH Deck: settings, touch navigation and the Android Computer Use provider",
   "type": "module",
   "main": "lib/index.js",
@@ -31,7 +31,9 @@
   "files": [
     "lib/index.js",
     "lib/remote.js",
+    "lib/official.js",
     "lib/remote-terminal.js",
+    "lib/terminal-diagnostics.js",
     "lib/client.js",
     "lib/phone-channel.cjs",
     "package.json",
