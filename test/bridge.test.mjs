@@ -1565,6 +1565,41 @@ test('远程更新区分缺少的服务、源超时和回退，不传出主机�
   await expect('missing')
 })
 
+test('更新插件触发热重载后，只向原网页回传本次失败的类别', async () => {
+  for (const scenario of ['failed', 'new-page', 'success', 'read']) {
+    const replies = [], dispose = []
+    const port = { postMessage: raw => { if (raw.startsWith('{')) replies.push(JSON.parse(raw)) } }
+    const pending = Promise.withResolvers()
+    let writes = 0
+    const manager = {
+      async listBundles() { return { ok: true, value: [
+        { name: 'dsh-deck-bridge', installed: true, enabled: true, update: 'registry', version: '1.0.0' },
+      ] } },
+      listVersions() { return pending.promise },
+      updateBundle() { writes++; return pending.promise },
+    }
+    const { window } = setup({ remoteSettings: port, locationPicker: { postMessage() {} }, context: {
+      effect(fn) { dispose.push(fn()) },
+      inject(keys, use) { if (keys.includes('remote.pluginManager')) use({ remote: { pluginManager: manager }, effect() {} }) },
+    } })
+    const id = crypto.randomUUID()
+    const job = scenario === 'read' ? { op: 'check', id } : { op: 'update', id, from: '1.0.0', target: '1.1.0' }
+    const result = port.onmessage({ data: JSON.stringify(job) })
+    await new Promise(resolve => setImmediate(resolve))
+    for (const cleanup of dispose) cleanup?.()
+    if (scenario === 'new-page') window.DeckRemoteSettings = { postMessage() { assert.fail('wrong page') } }
+    const replacement = port.onmessage = () => {}
+    const failed = { application: 'failed', stage: 'enable', error: {
+      diagnostic: '/private/fixture pending (waiting for services: computerUse, deckPhoneBridge, cuaEnabled)',
+    } }
+    pending.resolve({ ok: true, value: { result: scenario === 'success' ? { changed: true } : failed } })
+    await result
+    assert.equal(port.onmessage, replacement)
+    assert.equal(writes, scenario === 'read' ? 0 : 1)
+    assert.deepEqual(replies, scenario === 'failed' ? [{ id, ok: false, reason: 'phoneAndCua' }] : [])
+  }
+})
+
 test('远程设置只通过 DSH 更新已确认的 Android Use，重载、重复提交和只读来源均受限', async () => {
   const replies = [], updates = [], disposers = []
   const port = { postMessage: message => replies.push(message) }
