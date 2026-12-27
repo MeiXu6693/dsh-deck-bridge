@@ -1820,3 +1820,43 @@ test('反馈会话按最近排序，明确原始日志风险并在失败后保�
   find(modal(), n => n.props['data-item'] === 'deck:none').props.onClick()
   assert.doesNotMatch(texts(modal()).join(''), /完整原始日志|sample.bin/)
 })
+
+test('每次读取生成新服务代理也能更新，连接编号变化时停止旧请求', async () => {
+  const replies = [], updates = []
+  let id = 4, change = false
+  const port = { postMessage: text => replies.push(text) }
+  const remote = {
+    get pluginManager() {
+      return {
+        async listBundles() {
+          if (change) ++id
+          return { ok: true, value: [{
+            name: 'dsh-deck-bridge', installed: true, enabled: true, update: 'registry', version: '1.0.0',
+          }] }
+        },
+        async updateBundle(name, version) {
+          updates.push([name, version])
+          return { ok: true, value: { result: { changed: true, version } } }
+        },
+      }
+    },
+  }
+  setup({ remoteSettings: port, locationPicker: { postMessage() {} }, context: {
+    effect(fn) { fn() },
+    inject(keys, use) {
+      if (keys.includes('remote.pluginManager')) use({ remote, effect(fn) { fn() } })
+      if (keys.includes('connection')) use({
+        connection: { generation: { getSnapshot() { return { id } } } }, effect(fn) { fn() },
+      })
+    },
+  } })
+  const update = () => port.onmessage({ data: JSON.stringify({
+    op: 'update', id: crypto.randomUUID(), from: '1.0.0', target: '1.1.0',
+  }) })
+  await update()
+  assert.equal(JSON.parse(replies.at(-1)).ok, true)
+  change = true
+  await update()
+  assert.equal(JSON.parse(replies.at(-1)).ok, false)
+  assert.deepEqual(updates, [['dsh-deck-bridge', '1.1.0']])
+})
