@@ -1632,6 +1632,54 @@ test('远程只读检查与本地使用同一个插件管理器，不接受检�
   assert.deepEqual(calls, ['dsh-deck-bridge', 'dsh-deck-bridge'])
 })
 
+test('远程检查慢时，新的只读结果替换旧结果，已确认的更新仍只安装一次', async () => {
+  const replies = [], writes = [], waiting = []
+  const port = { postMessage: raw => { if (raw.startsWith('{')) replies.push(JSON.parse(raw)) } }
+  const manager = {
+    async listBundles() {
+      return { ok: true, value: [
+        { name: 'dsh-deck-bridge', installed: true, enabled: true, version: '1.0.0', update: 'registry' },
+      ] }
+    },
+    listVersions() {
+      return new Promise(resolve => waiting.push(() => resolve({
+        ok: true, value: { status: 'listed', versions: [{ bundle: true, version: '1.1.0' }] },
+      })))
+    },
+    async updateBundle(name, target) {
+      writes.push([name, target])
+      return { ok: true, value: { to: target, result: { changed: true } } }
+    },
+  }
+  setup({ remoteSettings: port, locationPicker: { postMessage() {} }, context: {
+    effect(fn) { fn() },
+    inject(keys, use) { if (keys.includes('remote.pluginManager')) use({ remote: { pluginManager: manager }, effect() {} }) },
+  } })
+  const post = job => port.onmessage({ data: JSON.stringify(job) })
+  const read = () => ({ id: crypto.randomUUID(), op: 'check' })
+  const start = () => new Promise(resolve => setImmediate(resolve))
+  const first = post(read())
+  await start()
+  const fresh = read()
+  const second = post(fresh)
+  await start()
+  assert.equal(waiting.length, 2)
+  waiting.pop()()
+  await second
+  assert.equal(replies.shift().id, fresh.id)
+
+  // The Android host has already confirmed the versions over its control connection.
+  const stale = post(read())
+  await start()
+  const update = { op: 'update', id: crypto.randomUUID(), from: '1.0.0', target: '1.1.0' }
+  await Promise.all([post(update), post(update)])
+  assert.deepEqual(writes, [['dsh-deck-bridge', '1.1.0']])
+  assert.deepEqual(replies.shift(), { id: update.id, ok: true })
+  waiting.forEach(finish => finish())
+  await Promise.all([first, stale])
+  assert.deepEqual(replies, [])
+})
+
 test('远程和本地共用自动电脑操作设置，在设备上确认变更，不重复打开手机设置', () => {
   const calls = []
   const box = setup({
