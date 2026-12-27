@@ -12,7 +12,8 @@ async function fixture(readyAck = false) {
     },
   }
   installRemote({}, {
-    get: () => scope,
+    get: key => key === 'dsHarnessRemote' ? scope : undefined,
+    inject: () => ({}),
     effect: callback => { cleanup = callback() },
     provide: (key, value) => { if (key === 'deckPhoneBridge') bridge = value },
   })
@@ -89,7 +90,8 @@ test('re-register when Remote swaps a live service without disposing the Cordis 
   })
   let current = host('a')
   installRemote({}, {
-    get: () => current,
+    get: key => key === 'dsHarnessRemote' ? current : undefined,
+    inject: () => ({}),
     effect: fn => { cleanup = fn() },
     provide() {},
   })
@@ -143,4 +145,45 @@ test('Android terminal belongs to the connected owner and exits on stream loss',
   assert.equal((await pending.done).sessionStatus.kind, 'exited')
   assert.throws(() => tty.startSend({ text: 'x' }), /not connected/)
   assert.equal(writes.length, 1)
+})
+
+
+test('Android backend follows the DSH terminal group across late activation and replacement', async () => {
+  const { terminalRegistration } = await import('../lib/remote-terminal.js')
+  const entries = []
+  const registered = new Set()
+  const scope = label => ({
+    inject(deps, apply) {
+      assert.deepEqual(deps, ['terminals', 'sandboxPolicy'])
+      apply({ terminals: { registerBackend(backend) {
+        assert.equal(backend.type, 'android')
+        assert.ok(!registered.has(label))
+        registered.add(label)
+      } } })
+      return { dispose: () => registered.delete(label) }
+    },
+  })
+  const active = {
+    ...scope('shared'),
+    get: name => name === 'loader' ? { entries: () => entries.values() } : undefined,
+    isolate(name, label) {
+      assert.equal(name, 'terminals')
+      return scope(label)
+    },
+  }
+  const sync = terminalRegistration(active, new Map())
+  sync()
+  assert.deepEqual([...registered], ['shared'])
+  const labels = { terminals: Symbol('first') }
+  entries.push({ options: { id: 'optional-terminal-registry', name: '@deepseek-ai/dsh-terminal' },
+    ctx: { [Symbol.for('cordis.isolate')]: labels } })
+  sync()
+  sync()
+  assert.deepEqual([...registered], [labels.terminals])
+  labels.terminals = Symbol('replacement')
+  sync()
+  assert.deepEqual([...registered], [labels.terminals])
+  entries.pop()
+  sync()
+  assert.deepEqual([...registered], ['shared'])
 })
