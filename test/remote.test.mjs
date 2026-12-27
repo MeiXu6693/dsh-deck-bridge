@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { installRemote } from '../lib/remote.js'
 
-async function fixture() {
+async function fixture(readyAck = false) {
   let accept, bridge, cleanup
   const scope = {
     registerPluginStream(owner, name, handler) {
@@ -32,7 +32,7 @@ async function fixture() {
     await tick()
   }
   await tick()
-  await send({ op: 'bind', session: 'test', v: 1 })
+  await send({ op: 'bind', session: 'test', v: 1, readyAck })
   assert.equal(sent[0].op, 'bound')
   assert.equal(sent[1].method, 'phone/capabilities')
   const { transport, webHost } = bridge.open()
@@ -55,6 +55,18 @@ test('phone stream verifies capability reply and limits tools to the bound sessi
     assert.deepEqual(await result, { tools: [] })
   } finally { await end() }
   await assert.rejects(call('test'), { code: 'CLOSED' })
+})
+
+test('new clients wait for a session-specific ready acknowledgement', async () => {
+  const { call, send, sent, end } = await fixture(true)
+  try {
+    assert.equal(sent[0].readyAck, true)
+    await assert.rejects(call('test'), { code: 'PHONE_NOT_CONNECTED' })
+    assert.equal(sent.length, 2)
+    await send({ op: 'reply', id: sent[1].id, result: { schemaVersion: 1, tools: ['phone_list_apps'] } })
+    assert.deepEqual(sent[2], { op: 'ready', v: 1, session: 'test' })
+    await assert.rejects(call('other'), { code: 'PHONE_NOT_CONNECTED' })
+  } finally { await end() }
 })
 
 test('incompatible phone is disconnected before it can offer tools', async () => {
