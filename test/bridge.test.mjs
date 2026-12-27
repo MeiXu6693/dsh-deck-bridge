@@ -1552,3 +1552,27 @@ test('远程设置只通过 DSH 更新已确认的 Android Use，重载、重复
   for (const dispose of disposers) dispose?.()
   assert.equal(port.onmessage, null)
 })
+
+test('同一个 Deck 设置页呈现设备偏好和宿主提供的操作', () => {
+  const messages = []
+  const { renderSettings } = setup({
+    remoteSettings: { postMessage: x => messages.push('settings-' + x) },
+    locationPicker: { postMessage: x => messages.push('location-' + x) },
+    bridge: {
+      getDeviceSettings: () => JSON.stringify({
+        version: 'v-test', previewAutoHide: true, volumeKeyDarkScreen: false,
+        location: '远程', runtimeAvailable: false,
+      }),
+      setPreviewAutoHide: enabled => messages.push(enabled),
+      openSystemSettings: () => messages.push('system'),
+    },
+  })
+  const tree = renderSettings()
+  for (const name of ['通知', '不限制电池用量', '音量键熄屏', 'APP 版本', '系统设置']) assert.ok(find(tree, rowWith(name)), name)
+  assert.ok(texts(tree).includes('v-test'))
+  assert.equal(find(tree, rowWith('DSH 运行时')), undefined)
+  find(tree, rowWith('运行位置')).props.onClick()
+  find(tree, rowWith('手机控制与插件更新')).props.onClick()
+  find(find(tree, rowWith('悬浮窗')), ui('switch')).props.onClick()
+  assert.deepEqual(messages, ['location-open', 'settings-open', false])
+})

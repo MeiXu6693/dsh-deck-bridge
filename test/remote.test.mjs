@@ -65,3 +65,30 @@ test('incompatible phone is disconnected before it can offer tools', async () =>
     await assert.rejects(call('test'), { code: 'PHONE_NOT_CONNECTED' })
   } finally { await end() }
 })
+
+test('re-register when Remote swaps a live service without disposing the Cordis provider', async () => {
+  const registrations = [], removed = []
+  let cleanup
+  const host = id => ({
+    registerPluginStream(owner, endpoint, handler) {
+      registrations.push({ id, handler })
+      return () => removed.push(id)
+    },
+  })
+  let current = host('a')
+  installRemote({}, {
+    get: () => current,
+    effect: fn => { cleanup = fn() },
+    provide() {},
+  })
+  try {
+    current = host('b')
+    await new Promise(resolve => setTimeout(resolve, 2200))
+    assert.deepEqual(registrations.map(item => item.id), ['a', 'b'])
+    assert.deepEqual(removed, ['a'])
+    let closed = false
+    await registrations[0].handler({ close() { closed = true } }, {})
+    assert.ok(closed)
+  } finally { cleanup() }
+  assert.deepEqual(removed, ['a', 'b'])
+})
