@@ -104,3 +104,43 @@ test('re-register when Remote swaps a live service without disposing the Cordis 
   } finally { cleanup() }
   assert.deepEqual(removed, ['a', 'b'])
 })
+
+test('Android terminal belongs to the connected owner and exits on stream loss', async () => {
+  const { installAndroidTerminal } = await import('../lib/remote-terminal.js')
+  let backend, mode = 'workspace-write'
+  const writes = []
+  const reader = Promise.withResolvers()
+  const routes = new Map()
+  const session = { id: 'test' }
+  const spec = { owner: { session } }
+  installAndroidTerminal({
+    terminals: { registerBackend(value) { backend = value } },
+    sandboxPolicy: { resolve: () => ({ mode, workspaceRoot: '/workspace' }) },
+  }, routes)
+  assert.equal(backend.type, 'android')
+  await assert.rejects(backend.spawn(spec), /restricted/)
+  mode = 'danger-full-access'
+  await assert.rejects(backend.spawn(spec), /not connected/)
+  const route = { ready: true, async request(id, method, args) {
+    assert.equal(args.session, session.id)
+    assert.equal(args.terminal, id)
+    if (method === 'terminal/open') return { route: 'test' }
+    if (method === 'terminal/read') return reader.promise
+    if (method === 'terminal/write') writes.push(args.text)
+    return {}
+  } }
+  routes.set('test', route)
+  await assert.rejects(backend.spawn({ owner: { session: { id: 'other' } } }), /not connected/)
+  const tty = await backend.spawn(spec)
+  mode = 'workspace-write'
+  assert.throws(() => tty.startSend({ text: 'x' }), /sandbox/)
+  mode = 'danger-full-access'
+  const pending = tty.startSend({ text: 'sample', submit: true })
+  assert.deepEqual(writes, ['sample\n'])
+  route.closed = true
+  routes.clear()
+  reader.resolve({ closed: true })
+  assert.equal((await pending.done).sessionStatus.kind, 'exited')
+  assert.throws(() => tty.startSend({ text: 'x' }), /not connected/)
+  assert.equal(writes.length, 1)
+})
