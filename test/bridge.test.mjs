@@ -31,7 +31,7 @@ function setup(options = {}) {
     useState(initial) {
       const index = hook++
       if (index === hooks.length) hooks.push(typeof initial === 'function' ? initial() : initial)
-      return [hooks[index], (next) => { hooks[index] = next }]
+      return [hooks[index], (next) => { hooks[index] = typeof next === 'function' ? next(hooks[index]) : next }]
     },
     useEffect(effect) {
       // 默认不执行副作用（避免真定时器）；需要验证副作用时显式开 effects。
@@ -105,6 +105,7 @@ function setup(options = {}) {
     clearTimeout: options.clearTimeout ?? clearTimeout,
     setInterval: options.setInterval ?? (() => 0),
     clearInterval: options.clearInterval ?? (() => {}),
+    DeckDevicePanel: options.devicePanel,
     DeckSettingsDocumentBridge: options.documentBridge,
     DeckPhoneHandoffBridge: options.handoffBridge,
     DeckPreviewSessions: options.previewSessions,
@@ -1730,4 +1731,92 @@ test('其他权限在 DSH 内原位展开，通知、电池、悬浮窗和手机
   for (const item of ['通知', '不限制电池用量', '悬浮窗', '手机助手']) assert.equal(find(section, rowWith(item)), undefined)
   section.props.onClick()
   assert.equal(find(renderSettings(), rowWith('相机')), undefined)
+})
+
+test('本地与远程使用相同的手机目录弹窗，编辑与移除均不进入原生授权页', async () => {
+  for (const remote of [false, true]) {
+    const calls = []
+    const item = { name: '临时目录', path: '/sdcard/fixture', description: '', allowed: false, writable: false, status: 'off' }
+    const devicePanel = { request: async (action, data) => {
+      calls.push([action, data])
+      return { access: true, native: true, supported: true, items: action === 'remove' ? [] : [action === 'edit' ? data : item] }
+    } }
+    const { renderSettings } = setup({ settings: {}, bridge: { openDeviceDirectories: () => assert.fail() },
+      remoteSettings: remote ? { postMessage() {} } : null, devicePanel })
+    await find(renderSettings(), rowWith('手机目录')).props.onClick()
+    const modal = () => find(renderSettings(), ui('modal'))
+    find(modal(), rowWith('临时目录')).props.onClick()
+    find(modal(), ui('input')).props.onChange({ target: { value: '测试目录' } })
+    find(modal(), ui('switch')).props.onClick()
+    assert.ok(texts(modal()).includes('允许修改和删除原文件'))
+    await button(modal(), '保存').props.onClick()
+    assert.equal(calls[1][0], 'edit')
+    assert.equal(calls[1][1].allowed, true)
+    assert.equal(calls[1][1].writable, false)
+    find(modal(), rowWith('测试目录')).props.onClick()
+    await button(modal(), '移除').props.onClick()
+    assert.equal(calls[2][0], 'remove')
+    assert.equal(calls[2][1].path, item.path)
+    assert.equal(find(modal(), rowWith('测试目录')), undefined)
+    button(modal(), '关闭').props.onClick()
+    assert.equal(modal(), undefined)
+  }
+})
+
+test('反馈默认不附会话，提交前取消不发送，回执可复制', async () => {
+  const id = 'DECK-0123456789ABCDEF0123'
+  const calls = []
+  const { renderSettings, window } = setup({ devicePanel: { request: async (action, data) => {
+    calls.push([action, data])
+    return { id }
+  } } })
+  let copied
+  window.navigator = { clipboard: { writeText: async value => { copied = value } } }
+  const open = () => find(renderSettings(), rowWith('问题反馈')).props.onClick()
+  const modal = () => find(renderSettings(), ui('modal'))
+  open()
+  assert.ok(texts(modal()).includes('不附会话'))
+  assert.equal(button(modal(), '提交反馈').props.disabled, true)
+  button(modal(), '取消').props.onClick()
+  assert.deepEqual(calls.map(x => x[0]), ['discard'])
+  open()
+  find(modal(), n => n.type === 'textarea').props.onChange({ target: { value: 'fixture' } })
+  await button(modal(), '提交反馈').props.onClick()
+  assert.equal(JSON.stringify(calls[1][1]), JSON.stringify({ message: 'fixture', session: '', files: [] }))
+  assert.ok(texts(modal()).includes(id))
+  await button(modal(), '复制编号').props.onClick()
+  assert.equal(copied, id)
+})
+
+test('反馈会话按最近排序，明确原始日志风险并在失败后保留所选文件和文字', async () => {
+  const calls = []
+  const context = { sessions: { list: { getSnapshot: () => ({
+    ids: ['older', 'newer'], byId: { older: { title: '旧会话', updatedAt: 1000 }, newer: { title: '新会话', updatedAt: 2000 } },
+  }) } } }
+  const { renderSettings } = setup({ context, devicePanel: { request: async (action, data) => {
+    calls.push([action, data])
+    if (action === 'pick') return { files: [{ id: 'chosen', name: 'sample.bin', size: 32 }] }
+    if (action === 'removeFile') return { files: [] }
+    throw new Error('测试失败，允许重试')
+  } } })
+  find(renderSettings(), rowWith('问题反馈')).props.onClick()
+  const modal = () => find(renderSettings(), ui('modal'))
+  const message = () => find(modal(), n => n.type === 'textarea')
+  message().props.onChange({ target: { value: 'report text' } })
+  button(modal(), '不附会话').props.onClick()
+  const menu = find(modal(), ui('menu'))
+  assert.deepEqual(menu.children.slice(1).map(n => n.props['data-item']), ['deck:none', 'newer', 'older'])
+  find(menu, n => n.props['data-item'] === 'older').props.onClick()
+  assert.match(texts(modal()).join(''), /完整原始日志，未经脱敏/)
+  await button(modal(), '添加文件').props.onClick()
+  assert.equal(calls.length, 1)
+  await button(modal(), '提交反馈').props.onClick()
+  assert.equal(JSON.stringify(calls[1][1]), JSON.stringify({ message: 'report text', session: 'older', files: ['chosen'] }))
+  assert.equal(message().props.value, 'report text')
+  assert.ok(texts(modal()).includes('sample.bin'))
+  assert.ok(texts(modal()).includes('测试失败，允许重试'))
+  await button(modal(), '移除').props.onClick()
+  button(modal(), '更换会话').props.onClick()
+  find(modal(), n => n.props['data-item'] === 'deck:none').props.onClick()
+  assert.doesNotMatch(texts(modal()).join(''), /完整原始日志|sample.bin/)
 })
