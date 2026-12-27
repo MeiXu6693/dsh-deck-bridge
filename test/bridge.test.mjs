@@ -1631,3 +1631,31 @@ test('远程只读检查与本地使用同一个插件管理器，不接受检�
   assert.deepEqual(JSON.parse(replies[2]), { id: job.id, ok: true, installed: '1.0.0', target: '1.1.0' })
   assert.deepEqual(calls, ['dsh-deck-bridge', 'dsh-deck-bridge'])
 })
+
+test('远程和本地共用自动电脑操作设置，在设备上确认变更，不重复打开手机设置', () => {
+  const calls = []
+  const box = setup({
+    remoteSettings: { postMessage() {} },
+    bridge: {
+      getAppSettings: undefined,
+      getDeviceSettings: () => JSON.stringify({
+        runtimeAvailable: false, operationScreen: 'secondary',
+        phoneSources: { wireless: false, shizuku: true, root: false },
+      }),
+      openPhoneSetup() { assert.fail('duplicate settings') },
+      requestOperationScreen() { assert.fail('duplicate screen switch') },
+      setPhoneSource(key, on) { calls.push([key, on]); return { ok: true } },
+      setOperationScreen(screen) { calls.push(screen); return true },
+    },
+  })
+  const settings = box.renderSettings()
+  assert.equal(find(settings, rowWith('手机连接')), undefined)
+  assert.equal(find(settings, rowWith('操作屏幕')), undefined)
+  box.resetView()
+  const page = androidPage(box)()
+  for (const item of ['无线调试', 'Shizuku', 'Root', '操作屏幕']) assert.ok(find(page, rowWith(item)))
+  assert.equal(find(page, rowWith('Android 终端')), undefined)
+  find(find(page, rowWith('无线调试')), ui('switch')).props.onClick()
+  find(page, n => n.props?.['data-option'] === 'main').props.onClick()
+  assert.deepEqual(calls, [['wireless', true], 'main'])
+})
