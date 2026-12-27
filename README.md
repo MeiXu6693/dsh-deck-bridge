@@ -20,7 +20,7 @@ DSH 宿主提供 `cua-runtime` 和官方应用授权记录。官方 `ui-cua` 客
 
 在电脑运行的 DSH 中安装本组合包和 ds-harness-remote，登录 Remote 后启用 Host、Computer Use。在 Remote 的「第三方插件授权」中允许本包的 `stream dsh-deck-bridge/phone`。仅授权自己信任的设备和插件。主机需要支持 [plugin.stream.v1](https://github.com/liguobao/ds-harness-remote/blob/main/docs/plugin-integration.md)。不需为 Deck 另开端口。
 
-在 Deck 中选择同账号的主机和会话。在远程网页中打开「Deck 设置 → 手机操控」，在「当前会话」点「连接手机」。在「插件 → 自动电脑操作 → Android 设备与权限」设置无线调试、Shizuku、Root 和操作屏幕。手机确定是否提供应用列表，并对具体应用单独授权。切换会话、断开或停止控制会撤销本次绑定。没有该流时仍可在支持 Harness v3 的主机上聊天。电脑端不获得手机本机接口的地址或凭据。
+在 Deck 中选择同账号的主机和会话。Deck Dev.25 起，手机通道自动跟随当前会话。在「插件 → 自动电脑操作 → Android 设备与权限」设置无线调试、Shizuku、Root 和操作屏幕。手机确定是否提供应用列表，并对具体应用单独授权。切换会话或断开连接会关闭原通道。没有该流时仍可在支持 Harness v3 的主机上聊天。电脑端不获得手机本机接口的地址或凭据。
 
 启用 DSH 持久终端后，在同一设置页开启「Android 终端」。当前会话连接手机后可在 DSH 的完全访问模式下使用 Android 终端，权限取决于手机连接方式和「优先使用 Root」设置。命令可以访问对应系统身份可用的数据。关闭开关或断开手机会关闭终端。
 

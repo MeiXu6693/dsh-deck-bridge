@@ -369,11 +369,11 @@ test('设置内容按 v4 的分区排列，侧栏保留 Deck 设置名称', () =
     assert.ok(labels.includes(label), `缺少 ${label}`)
   }
   assert.equal(labels.includes('能力'), false, '主设置页不再保留能力分组')
-  for (const label of ['画中画', 'Teach', '无障碍']) {
+  for (const label of ['画中画', 'Teach']) {
     assert.equal(find(tree, rowWith(label)), undefined, `设置页不应再显示 ${label}`)
   }
   assert.equal(labels.includes('按需权限'), false)
-  assert.equal(labels.includes('麦克风'), false)
+  for (const title of ['麦克风', '相机', '无障碍', '通知使用权']) assert.ok(labels.includes(title))
   for (const label of ['连接', '手机控制', '手机连接', 'Shizuku', '无线调试', '手机助手', '运行中']) assert.equal(labels.includes(label), false)
   assert.equal(labels.includes('自动归档会话'), false)
   assert.equal(labels.includes('任务面板'), false, '任务面板入口应已移除')
@@ -385,7 +385,7 @@ test('每一行都是原生设置行：左标题/说明、右侧值与控件', (
   const tree = render(state.registrations[0].component())
   const rows = []
   walk(tree, null, element => { if (element.props['data-deck-row'] === '') rows.push(element) })
-  assert.ok(rows.length === 7, `设置行数量不符：${rows.length}`)
+  assert.ok(rows.length === 11, `设置行数量不符：${rows.length}`)
   for (const item of rows) {
     assert.equal(item.props.style.padding, '16px 0', '行上下 16px')
     assert.equal(item.props.style.display, 'flex')
@@ -444,7 +444,7 @@ test('主页权限行整行可点并走 openPermissionTarget', () => {
     },
   })
   const tree = render(state.registrations[0].component())
-  const clickable = [['通知', 'notifications'], ['不限制电池用量', 'battery']]
+  const clickable = [['通知', 'notifications'], ['不限制电池用量', 'battery'], ['无障碍', 'accessibility'], ['悬浮窗', 'overlay']]
   for (const [label, key] of clickable) {
     const row = find(tree, rowWith(label))
     assert.ok(row, `缺少 ${label}`)
@@ -452,9 +452,8 @@ test('主页权限行整行可点并走 openPermissionTarget', () => {
     assert.ok(texts(row).includes(rows.find(item => item.key === key).status), '状态用文案')
     row.props.onClick()
   }
-  assert.deepEqual(opened, ['notifications', 'battery'])
-  assert.equal(find(tree, rowWith('无障碍')), undefined, '无障碍入口已移除')
-  assert.ok(find(find(tree, rowWith('悬浮窗')), ui('switch')))
+  assert.deepEqual(opened, ['notifications', 'battery', 'accessibility', 'overlay'])
+  assert.equal(find(find(tree, rowWith('悬浮窗')), ui('switch')), undefined)
   assert.equal(find(tree, rowWith('手机助手')), undefined)
   assert.equal(find(tree, rowWith('权限设置')), undefined)
 })
@@ -485,7 +484,8 @@ test('旧客户端缺少连接方法时只展示状态', () => {
 })
 
 test('悬浮窗只控制结束后自动收起，开关回读原生状态', () => {
-  const settings = { floatingVisible: true, previewVisible: true, previewAutoHide: true }
+  const settings = { floatingVisible: true, previewVisible: true, previewAutoHide: true,
+    permissionGroups: [{ rows: [{ key: 'overlay', enabled: true }] }] }
   const calls = []
   const { renderSettings } = setup({
     settings,
@@ -1041,7 +1041,7 @@ test('下载中显示进度且控件禁用', () => {
   assert.equal(find(tree, ui('segmented')).props['data-value'], 'latest')
 })
 
-test('主页从同一份快照读取权限，按需权限只在应用列表里出现', () => {
+test('主页使用同一份权限快照，悬浮窗未授权时原位显示授权入口', () => {
   const rows = [
     { key: 'notifications', title: '通知', status: '已开启', enabled: true },
     { key: 'battery', title: '不限制电池用量', status: '去开启', enabled: false },
@@ -1056,12 +1056,10 @@ test('主页从同一份快照读取权限，按需权限只在应用列表里�
   for (const label of ['通知', '不限制电池用量', '悬浮窗']) {
     assert.ok(labels.includes(label), `缺少 ${label}`)
   }
-  assert.equal(find(tree, rowWith('无障碍')), undefined, '无障碍入口已移除')
-  assert.ok(find(find(tree, rowWith('悬浮窗')), ui('switch')))
+  assert.equal(find(find(tree, rowWith('悬浮窗')), ui('switch')), undefined)
   assert.equal(find(tree, rowWith('悬浮窗')).children[1] !== undefined, true)
-  // 按需权限（相机/应用列表）不在主页，避免重复入口。
-  assert.equal(labels.includes('相机'), false)
-  assert.equal(labels.includes('应用列表'), false)
+  assert.equal(labels.includes('相机'), true)
+  assert.equal(labels.includes('应用列表'), true)
   assert.equal(labels.includes('按需权限'), false)
 })
 
@@ -1573,9 +1571,9 @@ test('同一个 Deck 设置页呈现设备偏好和宿主提供的操作', () =>
   assert.equal(find(tree, rowWith('DSH 运行时')), undefined)
   find(tree, rowWith('运行位置')).props.onClick()
   assert.equal(find(tree, rowWith('手机控制与插件更新')), undefined)
-  button(find(tree, rowWith('当前会话')), '手机控制').props.onClick()
+  assert.equal(find(tree, rowWith('当前会话')), undefined)
   find(find(tree, rowWith('悬浮窗')), ui('switch')).props.onClick()
-  assert.deepEqual(messages, ['location-open', 'settings-open', false])
+  assert.deepEqual(messages, ['location-open', false])
 })
 
 test('远程共用 DSH 更新弹窗，检查及更新只包含当前主机插件和手机 APK', () => {
@@ -1593,7 +1591,7 @@ test('远程共用 DSH 更新弹窗，检查及更新只包含当前主机插件
   })
   const tree = renderSettings()
   assert.equal(find(tree, rowWith('手机控制与插件更新')), undefined)
-  button(find(tree, rowWith('当前会话')), '连接手机').props.onClick()
+  assert.equal(find(tree, rowWith('当前会话')), undefined)
   button(find(tree, rowWith('APP 版本')), '检查更新').props.onClick()
   const modal = find(renderSettings(), ui('modal'))
   assert.equal(find(modal, rowWith('DSH 运行时')), undefined)
@@ -1602,7 +1600,7 @@ test('远程共用 DSH 更新弹窗，检查及更新只包含当前主机插件
   assert.equal(button(modal, '一键更新').props.disabled, false)
   button(modal, '一键更新').props.onClick()
   button(modal, '重新检查').props.onClick()
-  assert.deepEqual(calls, ['control', 'latest', 'plugin', 'apk', 'all', 'latest'])
+  assert.deepEqual(calls, ['latest', 'plugin', 'apk', 'all', 'latest'])
 })
 
 test('远程只读检查与本地使用同一个插件管理器，不接受检查中夹带的写请求', async () => {
@@ -1658,4 +1656,57 @@ test('远程和本地共用自动电脑操作设置，在设备上确认变更�
   find(find(page, rowWith('无线调试')), ui('switch')).props.onClick()
   find(page, n => n.props?.['data-option'] === 'main').props.onClick()
   assert.deepEqual(calls, [['wireless', true], 'main'])
+})
+
+
+test('DSH 自行恢复时不重开网页，长时间断线只通知一次，销毁后取消等待', () => {
+  const timers = new Map(), messages = []
+  let state = 'connected', changed, stop
+  setup({
+    remoteSettings: { postMessage: m => messages.push(m) }, locationPicker: { postMessage() {} },
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn }, clearTimeout(fn) { timers.delete(fn) },
+    context: { inject(keys, use) {
+      if (keys.includes('connection')) use({
+        connection: { state: {
+          getSnapshot: () => state,
+          subscribe(fn) { changed = fn; return () => { changed = null } },
+        } },
+        effect(fn) { stop = fn() },
+      })
+    } },
+  })
+  state = 'connecting'; changed()
+  state = 'disconnected'; changed()
+  assert.deepEqual([...timers.values()], [15000])
+  state = 'connected'; changed()
+  assert.equal(timers.size, 0)
+  state = 'connecting'; changed()
+  const [fire] = timers.keys()
+  timers.delete(fire); fire(); changed()
+  assert.equal(timers.size, 0)
+  assert.deepEqual(messages, ['web-offline'])
+  state = 'connected'; changed()
+  state = 'connecting'; changed()
+  stop()
+  assert.equal(changed, null)
+  assert.equal(timers.size, 0)
+})
+
+test('插件管理器在同一作用域中替换后使用当前连接检查 Android Use', async () => {
+  const replies = []
+  const port = { postMessage: msg => replies.push(msg) }
+  const remote = { pluginManager: { listBundles() { throw Error('stale') } } }
+  setup({ remoteSettings: port, locationPicker: { postMessage() {} }, context: {
+    effect(fn) { fn() },
+    inject(keys, use) { if (keys.includes('remote.pluginManager')) use({ remote, effect() {} }) },
+  } })
+  remote.pluginManager = {
+    async listBundles({ names }) { return { ok: true, value: [
+      { name: names[0], installed: true, enabled: true, version: '1.0.1', update: 'registry' },
+    ] } },
+    async listVersions() { return { ok: true, value: { status: 'listed', versions: [] } } },
+  }
+  const job = { op: 'check', id: crypto.randomUUID() }
+  await port.onmessage({ data: JSON.stringify(job) })
+  assert.deepEqual(JSON.parse(replies.at(-1)), { id: job.id, ok: true, installed: '1.0.1', target: '1.0.1' })
 })
