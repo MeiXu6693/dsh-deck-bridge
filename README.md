@@ -20,6 +20,10 @@ DSH 宿主提供 `cua-runtime` 和官方应用授权记录。官方 `ui-cua` 客
 
 在电脑运行的 DSH 中安装本组合包和 ds-harness-remote，登录 Remote 后启用 Host、Computer Use。在 Remote 的「第三方插件授权」中允许本包的 `stream dsh-deck-bridge/phone`。仅授权自己信任的设备和插件。主机需要支持 [plugin.stream.v1](https://github.com/liguobao/ds-harness-remote/blob/main/docs/plugin-integration.md)。不需为 Deck 另开端口。
 
+配合 Deck Dev.27 或更新版本，点击「手机操控 → 手机目录」可直接在 DSH 中管理本地目录和读写权限。切换到远程不会把手机目录挂给远端。变更已挂载目录的授权会重启本地 DSH。
+
+「诊断与关于 → 问题反馈」默认不附会话。可以选择当前主机的一份会话日志，也能另外添加文件。只有提交时才会传给 Deck 开发者。会话使用上游导出的原始 JSONL，未经脱敏，可能包含敏感数据。不会自动上传子会话或会话引用的附件。单份反馈压缩后上限 25 MiB，Cloudflare 私有存储保留 30 天。提交成功后请保存反馈编号。
+
 在 Deck 设置的「手机操控 → 其他权限」中可管理无障碍等系统权限。悬浮窗授权和自动收起预览共用一行。
 
 在 Deck 中选择同账号的主机和会话。Deck Dev.25 起，手机通道自动跟随当前会话。在「插件 → 自动电脑操作 → Android 设备与权限」设置无线调试、Shizuku、Root 和操作屏幕。手机确定是否提供应用列表，并对具体应用单独授权。切换会话或断开连接会关闭原通道。没有该流时仍可在支持 Harness v3 的主机上聊天。电脑端不获得手机本机接口的地址或凭据。
