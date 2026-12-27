@@ -2009,8 +2009,8 @@ test('每次读取生成新服务代理也能更新，连接编号变化时停�
   assert.deepEqual(updates, [['dsh-deck-bridge', '1.1.0']])
 })
 
-test('配置摘要只按用户选择读取，在本地和远程发送相同的预览内容，可取消附加', async () => {
-  for (const remote of [false, true]) {
+test('配置摘要只按用户选择读取，长列表不展示正文，本地和远程均可取消和提交', async () => {
+  for (const remote of [false, true]) for (const include of [false, true]) {
     const calls = [], sent = []
     const manager = { async listBundles() {
       calls.push('bundles')
@@ -2018,6 +2018,7 @@ test('配置摘要只按用户选择读取，在本地和远程发送相同的�
         { name: '@demo/tool', version: '1.2.3', enabled: true, installed: true, source: '/private/file' },
         { name: 'sample', version: '4.0.0', enabled: false, installed: true },
         { name: 'missing', installed: false, enabled: false },
+        ...Array.from({ length: 300 }, (_, i) => ({ name: 'long-list-' + i, enabled: true })),
       ] }
     } }
     const settings = { async describe() {
@@ -2044,17 +2045,26 @@ test('配置摘要只按用户选择读取，在本地和远程发送相同的�
     await button(modal(), '添加').props.onClick()
     assert.deepEqual(calls, ['bundles', 'settings'])
     assert.equal(sent.length, 0)
-    const summary = texts(find(modal(), n => n.type === 'pre')).join('')
+    assert.match(texts(modal()).join(''), /已附加/)
+    assert.doesNotMatch(texts(modal()).join(''), /@demo|long-list-|terminal  enabled|上方配置/)
+    assert.ok(button(modal(), '添加文件'))
+    button(modal(), '取消附加').props.onClick()
+    assert.doesNotMatch(texts(modal()).join(''), /已附加/)
+    if (include) await button(modal(), '添加').props.onClick()
+    await button(modal(), '提交反馈').props.onClick()
+    assert.equal(sent.length, 1)
+    const summary = sent[0].message
+    if (!include) {
+      assert.equal(summary, 'fixture')
+      continue
+    }
+    assert.match(summary, /^fixture\n\nDSH 配置摘要\n/)
+    assert.match(summary, /long-list-299  已启用/)
     assert.match(summary, /@demo\/tool@1\.2\.3  已启用/)
     assert.match(summary, /sample@4\.0\.0  已停用/)
     assert.match(summary, /terminal  enabled=true, saveEnabled=false/)
     assert.doesNotMatch(summary, /missing|private|token|file/)
     assert.equal(summary.includes('0.3.0-rc.5'), !remote)
-    button(modal(), '取消附加').props.onClick()
-    assert.doesNotMatch(texts(modal()).join(''), /@demo/)
-    if (remote) await button(modal(), '添加').props.onClick()
-    await button(modal(), '提交反馈').props.onClick()
-    assert.deepEqual(sent.map(r => r.message), [remote ? 'fixture\n\n' + summary : 'fixture'])
   }
 })
 
