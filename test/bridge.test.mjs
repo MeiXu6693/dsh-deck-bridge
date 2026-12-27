@@ -373,7 +373,8 @@ test('设置内容按 v4 的分区排列，侧栏保留 Deck 设置名称', () =
     assert.equal(find(tree, rowWith(label)), undefined, `设置页不应再显示 ${label}`)
   }
   assert.equal(labels.includes('按需权限'), false)
-  for (const title of ['麦克风', '相机', '无障碍', '通知使用权']) assert.ok(labels.includes(title))
+  assert.ok(labels.includes('其他权限'))
+  for (const title of ['麦克风', '相机', '无障碍', '通知使用权']) assert.equal(labels.includes(title), false)
   for (const label of ['连接', '手机控制', '手机连接', 'Shizuku', '无线调试', '手机助手', '运行中']) assert.equal(labels.includes(label), false)
   assert.equal(labels.includes('自动归档会话'), false)
   assert.equal(labels.includes('任务面板'), false, '任务面板入口应已移除')
@@ -385,7 +386,7 @@ test('每一行都是原生设置行：左标题/说明、右侧值与控件', (
   const tree = render(state.registrations[0].component())
   const rows = []
   walk(tree, null, element => { if (element.props['data-deck-row'] === '') rows.push(element) })
-  assert.ok(rows.length === 11, `设置行数量不符：${rows.length}`)
+  assert.ok(rows.length === 7, `设置行数量不符：${rows.length}`)
   for (const item of rows) {
     assert.equal(item.props.style.padding, '16px 0', '行上下 16px')
     assert.equal(item.props.style.display, 'flex')
@@ -444,7 +445,7 @@ test('主页权限行整行可点并走 openPermissionTarget', () => {
     },
   })
   const tree = render(state.registrations[0].component())
-  const clickable = [['通知', 'notifications'], ['不限制电池用量', 'battery'], ['无障碍', 'accessibility'], ['悬浮窗', 'overlay']]
+  const clickable = [['通知', 'notifications'], ['不限制电池用量', 'battery'], ['悬浮窗', 'overlay']]
   for (const [label, key] of clickable) {
     const row = find(tree, rowWith(label))
     assert.ok(row, `缺少 ${label}`)
@@ -452,7 +453,7 @@ test('主页权限行整行可点并走 openPermissionTarget', () => {
     assert.ok(texts(row).includes(rows.find(item => item.key === key).status), '状态用文案')
     row.props.onClick()
   }
-  assert.deepEqual(opened, ['notifications', 'battery', 'accessibility', 'overlay'])
+  assert.deepEqual(opened, ['notifications', 'battery', 'overlay'])
   assert.equal(find(find(tree, rowWith('悬浮窗')), ui('switch')), undefined)
   assert.equal(find(tree, rowWith('手机助手')), undefined)
   assert.equal(find(tree, rowWith('权限设置')), undefined)
@@ -1058,8 +1059,8 @@ test('主页使用同一份权限快照，悬浮窗未授权时原位显示授�
   }
   assert.equal(find(find(tree, rowWith('悬浮窗')), ui('switch')), undefined)
   assert.equal(find(tree, rowWith('悬浮窗')).children[1] !== undefined, true)
-  assert.equal(labels.includes('相机'), true)
-  assert.equal(labels.includes('应用列表'), true)
+  assert.equal(labels.includes('相机'), false)
+  assert.equal(labels.includes('应用列表'), false)
   assert.equal(labels.includes('按需权限'), false)
 })
 
@@ -1709,4 +1710,24 @@ test('插件管理器在同一作用域中替换后使用当前连接检查 Andr
   const job = { op: 'check', id: crypto.randomUUID() }
   await port.onmessage({ data: JSON.stringify(job) })
   assert.deepEqual(JSON.parse(replies.at(-1)), { id: job.id, ok: true, installed: '1.0.1', target: '1.0.1' })
+})
+
+
+test('其他权限在 DSH 内原位展开，通知、电池、悬浮窗和手机助手不会重复出现', () => {
+  const opened = []
+  const rows = permissionGroups.flatMap(group => group.rows)
+  const groups = [{ rows: [...rows, { key: 'installedApps', title: '应用列表', status: '去开启' }] }]
+  const { renderSettings } = setup({ settings: { permissionGroups: groups }, bridge: {
+    openPermissionTarget(key) { opened.push(key); return true },
+  } })
+  const header = tree => find(tree, el => el.props?.['data-title'] === '其他权限')
+  assert.equal(find(renderSettings(), rowWith('相机')), undefined)
+  header(renderSettings()).props.onClick()
+  const tree = renderSettings()
+  const section = header(tree)
+  for (const item of ['无障碍', '应用列表', '相机', '麦克风', '通知使用权']) find(section, rowWith(item)).props.onClick()
+  assert.deepEqual(opened, ['accessibility', 'installedApps', 'camera', 'microphone', 'notificationListener'])
+  for (const item of ['通知', '不限制电池用量', '悬浮窗', '手机助手']) assert.equal(find(section, rowWith(item)), undefined)
+  section.props.onClick()
+  assert.equal(find(renderSettings(), rowWith('相机')), undefined)
 })
