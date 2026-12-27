@@ -1572,7 +1572,62 @@ test('同一个 Deck 设置页呈现设备偏好和宿主提供的操作', () =>
   assert.ok(texts(tree).includes('v-test'))
   assert.equal(find(tree, rowWith('DSH 运行时')), undefined)
   find(tree, rowWith('运行位置')).props.onClick()
-  find(tree, rowWith('手机控制与插件更新')).props.onClick()
+  assert.equal(find(tree, rowWith('手机控制与插件更新')), undefined)
+  button(find(tree, rowWith('当前会话')), '手机控制').props.onClick()
   find(find(tree, rowWith('悬浮窗')), ui('switch')).props.onClick()
   assert.deepEqual(messages, ['location-open', 'settings-open', false])
+})
+
+test('远程共用 DSH 更新弹窗，检查及更新只包含当前主机插件和手机 APK', () => {
+  const calls = []
+  const rows = { plugin: { phase: 'available', current: '1.0.0', version: '1.0.1' }, apk: { phase: 'available' } }
+  const { renderSettings } = setup({
+    remoteSettings: { postMessage() {} },
+    bridge: {
+      getDeviceSettings: () => JSON.stringify({ runtimeAvailable: false, deckUpdates: { channel: 'latest', rows } }),
+      checkAppVersion: () => assert.fail('must not open the legacy app sheet'),
+      checkDeckUpdates: tag => { calls.push(tag); return true },
+      downloadDeckUpdate: key => { calls.push(key); return true },
+      controlCurrentSession: () => calls.push('control'),
+    },
+  })
+  const tree = renderSettings()
+  assert.equal(find(tree, rowWith('手机控制与插件更新')), undefined)
+  button(find(tree, rowWith('当前会话')), '连接手机').props.onClick()
+  button(find(tree, rowWith('APP 版本')), '检查更新').props.onClick()
+  const modal = find(renderSettings(), ui('modal'))
+  assert.equal(find(modal, rowWith('DSH 运行时')), undefined)
+  button(find(modal, rowWith('Android Use 插件')), '更新').props.onClick()
+  button(find(modal, rowWith('APP 版本')), '更新').props.onClick()
+  assert.equal(button(modal, '一键更新').props.disabled, false)
+  button(modal, '一键更新').props.onClick()
+  button(modal, '重新检查').props.onClick()
+  assert.deepEqual(calls, ['control', 'latest', 'plugin', 'apk', 'all', 'latest'])
+})
+
+test('远程只读检查与本地使用同一个插件管理器，不接受检查中夹带的写请求', async () => {
+  const replies = [], calls = []
+  const port = { postMessage: m => replies.push(m) }
+  const manager = {
+    async listBundles({ names }) {
+      calls.push(...names)
+      return { ok: true, value: [{ name: names[0], installed: true, enabled: true, version: '1.0.0', update: 'registry' }] }
+    },
+    async listVersions(name) {
+      calls.push(name)
+      return { ok: true, value: { status: 'listed', versions: [{ bundle: true, version: '1.1.0' }] } }
+    },
+    async updateBundle() { calls.push('unexpected') },
+  }
+  setup({ bridge: { checkDeckUpdates() {} }, remoteSettings: port, locationPicker: { postMessage() {} }, context: {
+    effect(fn) { fn() },
+    inject(keys, use) { if (keys.includes('remote.pluginManager')) use({ remote: { pluginManager: manager }, effect() {} }) },
+  } })
+  const job = { op: 'check', id: crypto.randomUUID() }
+  await port.onmessage({ data: JSON.stringify({ ...job, target: '1.1.0' }) })
+  assert.deepEqual(calls, [])
+  await port.onmessage({ data: JSON.stringify(job) })
+  assert.deepEqual(replies.slice(0, 2), ['update-ready', 'updates-ready'])
+  assert.deepEqual(JSON.parse(replies[2]), { id: job.id, ok: true, installed: '1.0.0', target: '1.1.0' })
+  assert.deepEqual(calls, ['dsh-deck-bridge', 'dsh-deck-bridge'])
 })
