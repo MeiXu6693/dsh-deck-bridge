@@ -43,7 +43,10 @@ function setup(options = {}) {
   }
   // 原生组件库的替身：形状与真实 primitives 一致，只记录收到的 props。
   const primitives = {
+    useModalLayer(_panel, open, close) { state.closeLayer = open ? close : null },
+    IconChevronLeftOutlineRegular: () => React.createElement('span', { 'data-ui': 'chevron-left' }),
     Button: (props) => React.createElement('button', {
+      'data-page-back': props['data-page-back'], 'aria-label': props['aria-label'],
       type: 'button', 'data-ui': 'button', variant: props.variant, size: props.size,
       disabled: props.disabled, onClick: props.onClick,
     }, props.children),
@@ -1907,7 +1910,7 @@ test('其他权限在 DSH 内原位展开，通知、电池、悬浮窗和手机
 test('本地和远程均在 DSH 中打开关于页，点击具体条目才显示详情', async () => {
   for (const remote of [false, true]) {
     const calls = []
-    const { renderSettings } = setup({
+    const { state, renderSettings } = setup({
       settings: { version: '0.1.124', dailyUsage: true },
       remoteSettings: remote ? { postMessage() {} } : null,
       bridge: { checkAppVersion() { calls.push('update') } },
@@ -1932,7 +1935,13 @@ test('本地和远程均在 DSH 中打开关于页，点击具体条目才显示
       assert.ok(texts(modal).join('').includes(text))
       button(modal, '完成').props.onClick()
     }
-    button(renderSettings(), '返回 Deck 设置').props.onClick()
+    const arrow = find(renderSettings(), el => el.props['data-page-back'] === '')
+    assert.equal(arrow.props['aria-label'], '返回')
+    assert.ok(find(arrow, ui('chevron-left')))
+    assert.deepEqual(texts(arrow), [])
+    assert.equal(typeof state.closeLayer, 'function')
+    if (remote) state.closeLayer()
+    else arrow.props.onClick()
     assert.ok(find(renderSettings(), rowWith('APP 版本')))
   }
 })
