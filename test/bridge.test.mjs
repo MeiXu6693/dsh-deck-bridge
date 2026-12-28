@@ -190,7 +190,7 @@ const button = (node, label) => find(node, (element) => ui('button')(element)
   && (label === undefined || texts(element).includes(label)))
 
 test('只注册一个 settings.section，nav 叫 Deck 设置', () => {
-  const { state } = setup()
+  const { state } = setup({ devicePanel: { request() {} } })
   assert.equal(state.injected, 'settings.section')
   assert.equal(state.registrations.length, 1)
   assert.equal(state.registrations[0].spec.name, 'settings.section')
@@ -232,13 +232,38 @@ test('界面只用 DSH 原生 primitives，没有自建样式', () => {
 })
 
 test('没有 DeckShellBridge 也能渲染成 Deck 设置', () => {
-  const { state } = setup()
+  const { state } = setup({ locationPicker: { postMessage() {} } })
   const tree = render(state.registrations[0].component())
   assert.equal(tree.type, 'div')
   assert.equal(tree.props['aria-label'], 'Deck 设置')
   assert.equal(tree.props['data-deck-settings'], 'app')
   assert.equal(tree.props.style.display, 'flex')
   assert.equal(tree.props.style.gap, '28px', '与原生设置分区一致的 28px 间距')
+})
+
+test('Deck 设置与 Android Use 复用上游导航，普通浏览器只显示自动电脑操作', () => {
+  const calls = []
+  const context = { get: key => ({
+    pluginNavigation: { openItem: id => calls.push(id) },
+    settingsNavigation: { open: ({ section }) => calls.push(section) },
+  })[key] }
+  for (const phone of [true, false]) {
+    const { state } = setup({ context, devicePanel: phone ? { request() {} } : undefined })
+    const slot = name => state.registrations.find(({ spec }) => spec.name === name)
+    const section = slot('settings.section')
+    if (phone) {
+      const tree = render(section.component({ close: () => calls.push('close') }))
+      find(tree, rowWith('自动电脑操作')).props.onClick()
+    } else assert.equal(section, undefined)
+    const bundle = name => slot('plugins.bundle.settings').component({ subject: { kind: 'bundle', pkg: { name } } })
+    assert.equal(bundle('other'), null)
+    const links = render(bundle('dsh-deck-bridge'))
+    const deck = find(links, rowWith('Deck 设置'))
+    if (phone) deck.props.onClick()
+    else assert.equal(deck, undefined)
+    find(links, rowWith('自动电脑操作')).props.onClick()
+  }
+  assert.deepEqual(calls, ['close', 'ui-cua', 'app', 'ui-cua', 'ui-cua'])
 })
 
 const permissionGroups = [
@@ -1879,7 +1904,7 @@ test('其他权限在 DSH 内原位展开，通知、电池、悬浮窗和手机
   assert.equal(find(renderSettings(), rowWith('相机')), undefined)
 })
 
-test('本地与远程使用相同的手机目录弹窗，编辑与移除均不进入原生授权页', async () => {
+test('手机目录本地可管理，远程只在其他权限下展示不可用原因', async () => {
   for (const remote of [false, true]) {
     const calls = []
     const item = { name: '临时目录', path: '/sdcard/fixture', description: '', allowed: false, writable: false, status: 'off' }
@@ -1889,6 +1914,18 @@ test('本地与远程使用相同的手机目录弹窗，编辑与移除均不�
     } }
     const { renderSettings } = setup({ settings: {}, bridge: { openDeviceDirectories: () => assert.fail() },
       remoteSettings: remote ? { postMessage() {} } : null, devicePanel })
+    if (remote) {
+      const header = tree => find(tree, el => el.props?.['data-title'] === '其他权限')
+      assert.equal(find(renderSettings(), rowWith('手机目录')), undefined)
+      header(renderSettings()).props.onClick()
+      const directory = find(header(renderSettings()), rowWith('手机目录'))
+      assert.equal(directory.props['aria-disabled'], true)
+      assert.equal(directory.props.onClick, undefined)
+      assert.ok(texts(directory).includes('远程连接不支持管理本地文件'))
+      assert.ok(find(renderSettings(), rowWith('问题反馈')))
+      assert.deepEqual(calls, [])
+      continue
+    }
     await find(renderSettings(), rowWith('手机目录')).props.onClick()
     const modal = () => find(renderSettings(), ui('modal'))
     find(modal(), rowWith('临时目录')).props.onClick()
