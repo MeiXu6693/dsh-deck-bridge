@@ -29,15 +29,20 @@ function pack(args) {
 test('组合包装配 Bridge、Touch、Android Use ，只启用一套手机控制', () => {
   const [patch, ...extra] = parse(readFileSync(new URL('../' + manifest.dsh.bundle.patch, import.meta.url), 'utf8'))
   const components = manifest.bundleDependencies
-  assert.deepEqual(extra, [])
+  const [ui, runtime] = extra
+  assert.equal(extra.length, 2)
+  assert.deepEqual(ui, { id: 'ui-cua', name: '@deepseek-ai/dsh-cua', disabled: false })
+  assert.equal(runtime.id, 'cua-runtime')
+  assert.deepEqual(runtime.insert.map(row => row.id), ['dsh-cua-android'])
+  const rows = [...patch.insert, ...runtime.insert]
   assert.deepEqual(Object.keys(manifest.dependencies).sort(), [...components].sort())
   assert.deepEqual(components, ['dsh-deck-touch', 'dsh-cua-android'])
-  assert.deepEqual(patch.insert.map(row => row.id), [manifest.name, ...components])
-  for (const row of patch.insert) {
+  assert.deepEqual(rows.map(row => row.id), [manifest.name, ...components])
+  for (const row of rows) {
     assert.equal(row.id, row.name)
     assert.notEqual(row.disabled, true)
   }
-  const provider = patch.insert.find(row => row.name === 'dsh-cua-android')
+  const provider = runtime.insert.find(row => row.name === 'dsh-cua-android')
   assert.deepEqual(new Set(provider.inject), new Set(['cuaEnabled', 'deckPhoneBridge', 'computerUse']))
   for (const lang of ['en', 'zh']) {
     assert.equal(

@@ -18,7 +18,7 @@ DSH 宿主提供 `cua-runtime` 和官方应用授权记录。官方 `ui-cua` 客
 
 ## 远端主机
 
-在电脑的 DSH 中启用 Computer Use，并选择连接方式。两种方式可在同一主机使用，都不需要为 Deck 另开端口。
+安装 Android Use 后，Linux 主机也会加载 DSH 自带的「自动电脑操作」入口。已有的手动关闭设置会保留。手机操作随上游开关启停，关闭时仍可使用 Deck 设置与手势。要操作手机，请在「自动电脑操作」中确认已启用，并选择连接方式。两种方式可在同一主机使用，都不需要为 Deck 另开端口。
 
 - **DSH 官方连接** 在 Deck 中扫描 DSH 的登录二维码，或输入 HTTPS 地址完成配对。站点要求额外登录时在当前窗口完成。登录后可在 Deck 提示中安装或启用 Android Use。插件使用 DSH 已登录所有者的 Web 会话提供手机通道，主机和终止 HTTPS 的反向代理可读取传输内容。
 - **DS Harness Remote** 在主机安装本组合包和 ds-harness-remote，登录 Remote 并启用 Host。在 Remote 的「第三方插件授权」中允许本包的 `stream dsh-deck-bridge/phone`。仅授权自己信任的设备和插件。主机需要支持 [plugin.stream.v1](https://github.com/liguobao/ds-harness-remote/blob/main/docs/plugin-integration.md)。
