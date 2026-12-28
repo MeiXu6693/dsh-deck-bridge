@@ -1900,8 +1900,9 @@ test('其他权限在 DSH 内原位展开，通知、电池、悬浮窗和手机
   header(renderSettings()).props.onClick()
   const tree = renderSettings()
   const section = header(tree)
-  for (const item of ['无障碍', '应用列表', '相机', '麦克风', '通知使用权']) find(section, rowWith(item)).props.onClick()
-  assert.deepEqual(opened, ['accessibility', 'installedApps', 'camera', 'microphone', 'notificationListener'])
+  assert.equal(find(tree, rowWith('通知使用权')), undefined)
+  for (const item of ['无障碍', '应用列表', '相机', '麦克风']) find(section, rowWith(item)).props.onClick()
+  assert.deepEqual(opened, ['accessibility', 'installedApps', 'camera', 'microphone'])
   for (const item of ['通知', '不限制电池用量', '悬浮窗', '手机助手']) assert.equal(find(section, rowWith(item)), undefined)
   section.props.onClick()
   assert.equal(find(renderSettings(), rowWith('相机')), undefined)
@@ -1933,6 +1934,16 @@ test('本地和远程均在 DSH 中打开关于页，点击具体条目才显示
       find(renderSettings(), rowWith(title)).props.onClick()
       const modal = find(renderSettings(), ui('modal'))
       assert.ok(texts(modal).join('').includes(text))
+      const body = find(modal, el => el.props.style?.overflowY === 'auto')
+      assert.equal(body.props.style.overscrollBehaviorY, 'contain')
+      assert.equal(button(body, '完成'), undefined)
+      const dialog = { style: {} }
+      const content = { parentElement: dialog, style: {} }
+      const wrapper = { parentElement: content, style: {} }
+      body.props.ref({ closest: () => dialog, parentElement: wrapper })
+      assert.equal(dialog.style.maxHeight, '100%')
+      assert.equal(content.style.minHeight, '0')
+      assert.equal(wrapper.style.minHeight, '0')
       button(modal, '完成').props.onClick()
     }
     const arrow = find(renderSettings(), el => el.props['data-page-back'] === '')
