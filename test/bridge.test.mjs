@@ -1904,6 +1904,39 @@ test('其他权限在 DSH 内原位展开，通知、电池、悬浮窗和手机
   assert.equal(find(renderSettings(), rowWith('相机')), undefined)
 })
 
+test('本地和远程均在 DSH 中打开关于页，点击具体条目才显示详情', async () => {
+  for (const remote of [false, true]) {
+    const calls = []
+    const { renderSettings } = setup({
+      settings: { version: '0.1.124', dailyUsage: true },
+      remoteSettings: remote ? { postMessage() {} } : null,
+      bridge: { checkAppVersion() { calls.push('update') } },
+      devicePanel: { async request(action) {
+        calls.push(action)
+        return { changes: '本次改进', license: 'MPL-2.0', licenseText: '许可正文',
+          components: [{ name: 'Mika', license: 'Apache-2.0' }] }
+      } },
+    })
+    const version = find(renderSettings(), rowWith('APP 版本'))
+    const about = find(version, el => el.type === 'button' && el.props['aria-label']?.includes('APP 版本'))
+    assert.equal(button(about, '检查更新'), undefined)
+    await about.props.onClick()
+    assert.deepEqual(calls, ['about'])
+    assert.ok(texts(renderSettings()).includes('关于 DSH Deck'))
+    for (const [title, text] of [['项目主页', 'github.com'], ['更新日志', '本次改进'], ['开源许可证', '许可正文'],
+      ['第三方许可', 'Mika'], ['匿名统计标识', '随机生成的安装标识']]) {
+      assert.equal(find(renderSettings(), ui('modal')), undefined)
+      assert.ok(!texts(renderSettings()).join('').includes('随机生成的安装标识'))
+      find(renderSettings(), rowWith(title)).props.onClick()
+      const modal = find(renderSettings(), ui('modal'))
+      assert.ok(texts(modal).join('').includes(text))
+      button(modal, '完成').props.onClick()
+    }
+    button(renderSettings(), '返回 Deck 设置').props.onClick()
+    assert.ok(find(renderSettings(), rowWith('APP 版本')))
+  }
+})
+
 test('手机目录本地可管理，远程只在其他权限下展示不可用原因', async () => {
   for (const remote of [false, true]) {
     const calls = []
