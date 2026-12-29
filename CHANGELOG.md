@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.6.17-dev.14
+
+- 更新 dsh-deck-touch 0.2.10-dev.1、dsh-cua-android 0.1.8-dev.4。
+
 ## 0.6.17-dev.13
 
 - Android CUA 0.1.8-dev.3 修复了包含中文或表情的工作区在查询手机能力时错误报告 NETWORK 的问题。手机助手不再把目录路径放入 HTTP 请求头。
