@@ -306,6 +306,31 @@ function androidPage({ state, resetHooks }) {
   }
 }
 
+test('基础控制复用两项系统授权，选择副屏时不切屏或开启助手', () => {
+  const calls = []
+  const rows = [
+    { key: 'accessibility', title: '无障碍', status: '去开启' },
+    { key: 'assistant', title: '默认数字助理', status: '已设置' },
+  ]
+  const settings = {
+    operationScreen: 'secondary', phoneSources: { basic: { singleProfile: true } },
+    permissionGroups: [{ rows }], phoneControl: { tools: ['phone_list_apps'] },
+  }
+  const page = androidPage(setup({ settings, bridge: {
+    setOperationScreen() { calls.push('screen') },
+    setPhoneSource() { calls.push('source') },
+    openPermissionTarget(key) { calls.push(key); return true },
+  } }))
+  const basic = find(page(), rowWith('基础控制'))
+  assert.ok(texts(basic).join('').includes('默认数字助理 已设置'))
+  basic.props.onClick()
+  const modal = find(page(), ui('modal'))
+  assert.ok(texts(modal).join('').includes('不会切换屏幕'))
+  for (const entry of rows) find(modal, rowWith(entry.title)).props.onClick()
+  assert.deepEqual(calls, ['accessibility', 'assistant'])
+  assert.equal(settings.operationScreen, 'secondary')
+})
+
 test('三种连接独立，持久终端启用后才可修改，直接 Root 单独控制', async () => {
   const calls = []
   let enabled = false
@@ -331,6 +356,7 @@ test('三种连接独立，持久终端启用后才可修改，直接 Root 单�
   const toggle = title => find(find(page(), rowWith(title)), ui('switch')).props
   const tick = () => new Promise(resolve => setImmediate(resolve))
   assert.equal(find(page(), rowWith('手机控制')), undefined)
+  assert.equal(find(page(), rowWith('基础控制')), undefined)
   await tick()
   assert.ok(texts(page()).some(t => t.includes('启用「持久终端」')))
   for (const title of ['手机连接', 'Android 终端']) assert.ok(find(page(), n => n.type === 'h4' && texts(n).includes(title)))
