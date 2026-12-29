@@ -458,6 +458,25 @@ test('手机目录只在宿主支持时展示，点击打开原生授权页', ()
   assert.equal(opened, 1)
 })
 
+test('默认数字助理只出现在通知与后台任务中，设置前后均可进入系统选择页', () => {
+  for (const status of ['未设置', '已设置']) {
+    const opened = []
+    const assistant = { key: 'assistant', title: '默认数字助理', status, enabled: status === '已设置' }
+    const { state } = setup({
+      settings: { permissionGroups: [{ rows: [assistant] }] },
+      bridge: { openPermissionTarget(key) { opened.push(key); return true } },
+    })
+    const tree = render(state.registrations[0].component())
+    const background = tree.children.find(section => texts(section).includes('通知与后台任务'))
+    const button = find(background, rowWith(assistant.title))
+    assert.equal(texts(tree).filter(label => label === assistant.title).length, 1)
+    assert.ok(texts(background).indexOf(assistant.title) > texts(background).indexOf('不限制电池用量'))
+    assert.ok(texts(button).includes(status))
+    button.props.onClick()
+    assert.deepEqual(opened, ['assistant'])
+  }
+})
+
 test('主页权限行整行可点并走 openPermissionTarget', () => {
   const opened = []
   const rows = [
