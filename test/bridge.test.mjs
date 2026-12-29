@@ -244,6 +244,18 @@ test('没有 DeckShellBridge 也能渲染成 Deck 设置', () => {
   assert.equal(tree.props.style.gap, '28px', '与原生设置分区一致的 28px 间距')
 })
 
+test('App 设置请求只交给上游设置导航，卸载后移除监听', () => {
+  const calls = [], cleanup = []
+  const { state } = setup({ devicePanel: {}, context: {
+    get: key => key === 'settingsNavigation' ? { open: ({ section }) => calls.push(section) } : undefined,
+    effect: apply => cleanup.push(apply()),
+  } })
+  state.listeners['deck-open-settings'][0]()
+  assert.deepEqual(calls, ['app'])
+  cleanup.forEach(remove => remove?.())
+  assert.equal(state.listeners['deck-open-settings'].length, 0)
+})
+
 test('Deck 设置与 Android Use 复用上游导航，普通浏览器只显示自动电脑操作', () => {
   const calls = []
   const context = { get: key => ({

@@ -18,8 +18,10 @@ function fixture(options = {}) {
     return [options.row || enabled]
   } }
   const tools = { get(tool, owner) {
-    assert.equal(tool, 'terminal_open')
     assert.equal(owner, agent)
+    if (tool === 'cua_run_code') return options.cua === false ? undefined : {}
+    if (tool === 'cua' || tool === 'mcp__deck_phone__hand_to_user') return undefined
+    assert.equal(tool, 'terminal_open')
     return options.tool === false ? undefined : {}
   } }
   const registry = { listBackends: () => options.backends ?? ['android'] }
@@ -34,7 +36,7 @@ function fixture(options = {}) {
   installDiagnostics(ctx, (...args) => { count++; return options.inspect ? options.inspect(...args) : caps })
   const assemble = async (owner = agent, signal) => {
     const initial = { contexts: [{ name: 'other' }], sections: [], variables: {} }
-    const result = await event(initial, { agent: owner, signal }, async () => initial)
+    const result = await event(initial, { agent: owner, signal, toolStep: options.toolStep }, async () => initial)
     assert.equal(result.contexts[0].name, 'other')
     return result.contexts[1]?.text
   }
@@ -81,6 +83,20 @@ test('current capability subsets never recommend hidden actions or echo source n
   const input = await probe.assemble()
   assert.match(input, /点击.*光标插入.*编辑及导航键.*恢复连接.*terminal_open/)
   assert.doesNotMatch(input, /截图|替换字段|接管|private-field|shizuku/i)
+})
+
+test('the DSH step controls CUA and handoff separately from terminal access', async () => {
+  const inspect = () => ({ ...caps, tools: ['phone_list_apps', 'phone_launch_app', 'phone_list_elements', 'phone_tap', 'hand_to_user'] })
+  const hidden = await fixture({ inspect, cua: false }).assemble()
+  assert.match(hidden, /terminal_open/)
+  assert.doesNotMatch(hidden, /截图|点击|接管/)
+  const toolStep = { agent, declarations: [{ name: 'cua' }] }
+  const probe = fixture({ inspect, toolStep })
+  const raw = await probe.assemble()
+  assert.match(raw, /点击/)
+  assert.doesNotMatch(raw, /接管|terminal_open\(/)
+  toolStep.declarations.push({ name: 'mcp__deck_phone__hand_to_user' })
+  assert.match(await probe.assemble(), /请用户接管/)
 })
 
 test('no phone selection, missing agent, cancelled and child turns preserve the host prompt', async () => {
