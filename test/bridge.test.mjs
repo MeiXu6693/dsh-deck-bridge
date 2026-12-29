@@ -2205,7 +2205,7 @@ test('手机目录本地可管理，远程只在其他权限下展示不可用�
   }
 })
 
-test('新宿主默认附诊断日志，可在提交前取消，仍不默认发送会话', async () => {
+test('新宿主默认附诊断日志，可在提交前取消，没有会话仍可提交', async () => {
   for (const enabled of [true, false]) {
     const sent = []
     const { renderSettings } = setup({ devicePanel: { supportsAppLogs: true, request: async (action, data) => {
@@ -2225,7 +2225,7 @@ test('新宿主默认附诊断日志，可在提交前取消，仍不默认发�
   }
 })
 
-test('反馈默认不附会话，提交前取消不发送，回执可复制', async () => {
+test('会话列表为空时不附会话，提交前取消不发送，回执可复制', async () => {
   const id = 'DECK-0123456789ABCDEF0123'
   const calls = []
   const { renderSettings, window } = setup({ devicePanel: { request: async (action, data) => {
@@ -2267,7 +2267,10 @@ test('反馈会话按最近排序，明确原始日志风险并在失败后保�
   const modal = () => find(renderSettings(), ui('modal'))
   const message = () => find(modal(), n => n.type === 'textarea')
   message().props.onChange({ target: { value: 'report text' } })
-  button(modal(), '不附会话').props.onClick()
+  assert.match(texts(modal()).join(''), /新会话/)
+  assert.match(texts(modal()).join(''), /完整原始日志，未经脱敏/)
+  assert.equal(calls.length, 0)
+  button(modal(), '更换会话').props.onClick()
   const menu = find(modal(), ui('menu'))
   assert.deepEqual(menu.children.slice(1).map(n => n.props['data-item']), ['deck:none', 'newer', 'older'])
   find(menu, n => n.props['data-item'] === 'older').props.onClick()
@@ -2325,7 +2328,26 @@ test('每次读取生成新服务代理也能更新，连接编号变化时停�
   assert.deepEqual(updates, [['dsh-deck-bridge', '1.1.0']])
 })
 
-test('配置摘要只按用户选择读取，长列表不展示正文，本地和远程均可取消和提交', async () => {
+test('只默认选择最新常规会话，归档与子会话可手动选择', async () => {
+  const sessions = { list: { getSnapshot: () => ({
+    ids: ['old', 'new', 'archived', 'child'],
+    byId: { old: { updatedAt: 1 }, new: { updatedAt: 2 }, archived: { updatedAt: 3 }, child: { updatedAt: 4, origin: 'subagent' } },
+  }) } }
+  const workspaces = { list: { getSnapshot: () => ({ archivedSessionIds: ['archived'] }) } }
+  const sent = []
+  const { renderSettings } = setup({ context: { sessions, workspaces }, devicePanel: { request: async (action, data) => {
+    sent.push([action, data.session])
+    return { id: 'DECK-0123456789ABCDEF0123' }
+  } } })
+  const modal = () => find(renderSettings(), ui('modal'))
+  find(renderSettings(), rowWith('问题反馈')).props.onClick()
+  find(modal(), n => n.type === 'textarea').props.onChange({ target: { value: 'fixture' } })
+  assert.deepEqual(sent, [])
+  await button(modal(), '提交反馈').props.onClick()
+  assert.deepEqual(sent, [['submit', 'new']])
+})
+
+test('配置摘要默认读取，长列表不展示正文，本地和远程均可取消和提交', async () => {
   for (const remote of [false, true]) for (const include of [false, true]) {
     const calls = [], sent = []
     const manager = { async listBundles() {
@@ -2355,10 +2377,12 @@ test('配置摘要只按用户选择读取，长列表不展示正文，本地�
       } },
     })
     const modal = () => find(renderSettings(), ui('modal'))
-    find(renderSettings(), rowWith('问题反馈')).props.onClick()
-    find(modal(), n => n.type === 'textarea').props.onChange({ target: { value: 'fixture' } })
     assert.deepEqual(calls, [])
-    await button(modal(), '添加').props.onClick()
+    const loading = find(renderSettings(), rowWith('问题反馈')).props.onClick()
+    const description = find(modal(), n => n.type === 'textarea')
+    assert.equal(description.props.disabled, false)
+    description.props.onChange({ target: { value: 'fixture' } })
+    await loading
     assert.deepEqual(calls, ['bundles', 'settings'])
     assert.equal(sent.length, 0)
     assert.match(texts(modal()).join(''), /已附加/)
