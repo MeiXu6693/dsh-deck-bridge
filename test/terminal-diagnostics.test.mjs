@@ -44,7 +44,7 @@ function fixture(options = {}) {
 test('preinstalled Persistent terminals can be disabled while Shizuku is connected', async () => {
   const text = await fixture({ row: { ...enabled, enabled: false }, tool: false,
     policy: 'workspace-write', inspect: () => ({ ...caps, androidTerminal: { mode: 'off', helper: 'shizuku' } }) }).assemble()
-  assert.match(text, /Shizuku 已连接/)
+  assert.doesNotMatch(text, /Shizuku|ADB|Root/i)
   assert.match(text, /持久终端（Persistent terminals）未启用/)
   assert.match(text, /未提供 terminal_open/)
   assert.match(text, /Android 终端已关闭/)
@@ -54,18 +54,33 @@ test('preinstalled Persistent terminals can be disabled while Shizuku is connect
 
 test('the plugin, active tool registry, Android backend and selected connection are independent', async () => {
   const ready = await fixture().assemble()
-  assert.match(ready, /Shizuku 已连接.*terminal_open.*android/)
+  assert.match(ready, /terminal_open.*android/)
+  assert.doesNotMatch(ready, /Shizuku|ADB|Root/i)
   assert.match(await fixture({ row: { ...enabled, availability: 'missing' } }).assemble(), /检查安装/)
   assert.match(await fixture({ row: { ...enabled, error: 'private-path' } }).assemble(), /加载失败/)
   assert.match(await fixture({ backends: [] }).assemble(), /尚未注册/)
   const info = { mode: 'helper', helper: 'none', shizuku: 'authorized', adb: 'paired' }
   const message = terminalDiagnostic({ info, tool: true, backend: true, bundle: 'enabled', policy: 'danger-full-access' })
-  assert.match(message, /Shizuku 已授权，尚未连接/)
-  assert.match(message, /无线 ADB 已配对，尚未连接/)
+  assert.match(message, /Android 终端不可用/)
+  assert.doesNotMatch(message, /Shizuku|ADB|Root/i)
   assert.doesNotMatch(message, /terminal_open/)
   const unknown = await fixture({ inspect: () => ({ schemaVersion: 1 }) }).assemble()
   assert.match(unknown, /状态未知/)
   assert.doesNotMatch(unknown, /未授权|已连接|已关闭/)
+})
+
+test('current capability subsets never recommend hidden actions or echo source names', async () => {
+  const tools = ['phone_list_apps', 'phone_launch_app', 'phone_list_elements', 'private-field']
+  const info = { state: 'off', helper: 'shizuku' }
+  const probe = fixture({ inspect: () => ({ schemaVersion: 1, androidTerminal: info, tools, focusedTextInsertion: true }) })
+  const readonly = await probe.assemble()
+  assert.match(readonly, /只读/)
+  assert.doesNotMatch(readonly, /点击|截图|光标插入|编辑及导航键|接管|terminal_open\(|private-field|shizuku/i)
+  tools.push('phone_tap', 'phone_type_text', 'phone_press_key')
+  info.state = 'recoverable'
+  const input = await probe.assemble()
+  assert.match(input, /点击.*光标插入.*编辑及导航键.*恢复连接.*terminal_open/)
+  assert.doesNotMatch(input, /截图|替换字段|接管|private-field|shizuku/i)
 })
 
 test('no phone selection, missing agent, cancelled and child turns preserve the host prompt', async () => {
@@ -82,7 +97,7 @@ test('no phone selection, missing agent, cancelled and child turns preserve the 
 test('status is live, ignores untrusted fields, and a blocked probe cannot delay a cancelled turn', async () => {
   let info = { helper: 'shizuku', mode: 'helper' }
   const probe = fixture({ inspect: () => ({ schemaVersion: 1, androidTerminal: info }) })
-  assert.match(await probe.assemble(), /Shizuku 已连接/)
+  assert.match(await probe.assemble(), /terminal_open.*android/)
   info = { helper: 'private-path', mode: 'off' }
   const changed = await probe.assemble()
   assert.match(changed, /Android 终端已关闭/)
@@ -128,7 +143,8 @@ test('the local bridge reads capabilities from the same session without claiming
   }
   assert.deepEqual(await render('subagent'), [])
   const contexts = await render('user')
-  assert.match(contexts[0]?.text, /Shizuku 已连接.*Persistent terminals.*未启用.*工作区可写/)
+  assert.match(contexts[0]?.text, /Persistent terminals.*未启用.*工作区可写/)
+  assert.doesNotMatch(contexts[0]?.text, /Shizuku|ADB|Root/i)
   await cleanup()
   assert.deepEqual(await render('user'), [])
   assert.deepEqual(methods, ['phone/capabilities'])

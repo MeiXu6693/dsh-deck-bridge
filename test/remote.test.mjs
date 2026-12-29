@@ -70,6 +70,17 @@ test('new clients wait for a session-specific ready acknowledgement', async () =
   } finally { await end() }
 })
 
+test('a terminal-only route is available to its own session', async () => {
+  for (const state of ['available', 'recoverable']) {
+    const { call, send, sent, end } = await fixture(true)
+    try {
+      await send({ op: 'reply', id: sent[1].id, result: { schemaVersion: 1, tools: [], androidTerminal: { state } } })
+      assert.deepEqual(sent[2], { op: 'ready', v: 1, session: 'test' })
+      await assert.rejects(call('other'), { code: 'PHONE_NOT_CONNECTED' })
+    } finally { await end() }
+  }
+})
+
 test('incompatible phone is disconnected before it can offer tools', async () => {
   const { call, send, sent, controller, end } = await fixture()
   try {
@@ -126,7 +137,7 @@ test('Android terminal belongs to the connected owner and exits on stream loss',
   const route = { ready: true, async request(id, method, args) {
     assert.equal(args.session, session.id)
     assert.equal(args.terminal, id)
-    if (method === 'terminal/open') return { route: 'test' }
+    if (method === 'terminal/open') return { route: 'Shizuku (uid=2000)' }
     if (method === 'terminal/read') return reader.promise
     if (method === 'terminal/write') writes.push(args.text)
     return {}
@@ -134,6 +145,8 @@ test('Android terminal belongs to the connected owner and exits on stream loss',
   routes.set('test', route)
   await assert.rejects(backend.spawn({ owner: { session: { id: 'other' } } }), /not connected/)
   const tty = await backend.spawn(spec)
+  assert.match(tty.motd, /uid=2000/)
+  assert.doesNotMatch(tty.motd, /Shizuku/)
   mode = 'workspace-write'
   assert.throws(() => tty.startSend({ text: 'x' }), /sandbox/)
   mode = 'danger-full-access'
