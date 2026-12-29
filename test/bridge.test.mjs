@@ -306,7 +306,7 @@ function androidPage({ state, resetHooks }) {
   }
 }
 
-test('基础控制复用两项系统授权，选择副屏时不切屏或开启助手', () => {
+test('旧版基础控制入口复用两项系统授权，查看详情不切屏或开启助手', () => {
   const calls = []
   const rows = [
     { key: 'accessibility', title: '无障碍', status: '去开启' },
@@ -329,6 +329,60 @@ test('基础控制复用两项系统授权，选择副屏时不切屏或开启�
   for (const entry of rows) find(modal, rowWith(entry.title)).props.onClick()
   assert.deepEqual(calls, ['accessibility', 'assistant'])
   assert.equal(settings.operationScreen, 'secondary')
+})
+
+test('新版只在手机连接管理两项权限，最后一个高级连接关闭前可取消', () => {
+  for (const enabled of [false, true]) {
+    const calls = []
+    const settings = {
+      operationScreen: 'secondary',
+      permissionGroups: [{ rows: [
+        { key: 'assistant', title: '默认数字助理', status: '已设置' },
+        { key: 'accessibility', title: '无障碍', status: '已开启' },
+      ] }],
+      phoneSources: { basic: { enabled, authorized: true, only: false }, shizuku: true, wireless: true },
+    }
+    const box = setup({ settings, bridge: {
+      setOperationScreen(value) { calls.push(value); return true },
+      setPhoneSource(key, on) { calls.push([key, on]); settings.phoneSources[key] = on; return { ok: true } },
+    } })
+    const home = box.renderSettings()
+    for (const title of ['无障碍', '默认数字助理']) assert.equal(find(home, rowWith(title)), undefined)
+    box.resetView()
+    const page = androidPage(box)
+    const toggle = title => find(find(page(), rowWith(title)), ui('switch')).props
+    assert.equal(toggle('基础控制')['aria-checked'], enabled)
+    toggle('无线调试').onClick()
+    assert.deepEqual(calls, [['wireless', false]])
+    toggle('Shizuku').onClick()
+    const dialog = find(page(), ui('modal'))
+    assert.ok(texts(dialog).join('').includes(enabled ? '只能使用主屏' : '无法查看或操作手机'))
+    button(dialog, '取消').props.onClick()
+    assert.deepEqual(calls, [['wireless', false]])
+    toggle('Shizuku').onClick()
+    const confirm = find(page(), ui('modal'))
+    assert.ok(find(confirm, n => n.props?.['data-deck-setting'] === 'shizuku:off'))
+    button(confirm, '确认关闭').props.onClick()
+    assert.deepEqual(calls, [['wireless', false], ['shizuku', false]])
+  }
+})
+
+test('仅基础控制时保持主屏，开关与权限详情分别响应', () => {
+  const calls = []
+  const settings = { operationScreen: 'main', permissionGroups,
+    phoneSources: { basic: { enabled: true, authorized: true, only: true } } }
+  const page = androidPage(setup({ settings, bridge: {
+    setOperationScreen(value) { calls.push(value); return true },
+    setPhoneSource(key, on) { calls.push([key, on]); return { ok: true } },
+  } }))
+  find(page(), n => n.props?.['data-option'] === 'secondary').props.onClick()
+  assert.ok(texts(page()).join('').includes('副屏需要'))
+  const basic = find(page(), rowWith('基础控制'))
+  assert.ok(find(basic, n => n.props?.['data-deck-setting'] === 'basic:off'))
+  find(basic, ui('switch')).props.onClick()
+  assert.deepEqual(calls, [])
+  button(find(page(), ui('modal')), '确认关闭').props.onClick()
+  assert.deepEqual(calls, [['basic', false]])
 })
 
 test('三种连接独立，持久终端启用后才可修改，直接 Root 单独控制', async () => {
@@ -501,7 +555,7 @@ test('手机目录只在宿主支持时展示，点击打开原生授权页', ()
   assert.equal(opened, 1)
 })
 
-test('默认数字助理只出现在通知与后台任务中，设置前后均可进入系统选择页', () => {
+test('不支持基础控制详情的旧版仍可从通知与后台任务进入助理系统选择页', () => {
   for (const status of ['未设置', '已设置']) {
     const opened = []
     const assistant = { key: 'assistant', title: '默认数字助理', status, enabled: status === '已设置' }
