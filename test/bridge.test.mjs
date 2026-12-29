@@ -394,6 +394,14 @@ test('仅基础控制时保持主屏，开关与权限详情分别响应', () =>
   assert.deepEqual(calls, [['basic', false]])
 })
 
+test('只有文字读取能力时说明只读限制和操作前提', () => {
+  const settings = { operationScreen: 'main', permissionGroups,
+    phoneSources: { basic: { enabled: true, authorized: false, only: true } },
+    phoneControl: { tools: ['phone_list_apps', 'phone_launch_app', 'phone_list_elements'] } }
+  const page = androidPage(setup({ settings, bridge: { setOperationScreen() {}, setPhoneSource() {} } }))
+  assert.match(texts(page()).join(''), /窗口只读.*开启无障碍服务.*副屏需要/)
+})
+
 test('失去唯一无障碍服务时手机连接提示重新开启', () => {
   const settings = { operationScreen: 'main', permissionGroups,
     phoneSources: { basic: { enabled: true, authorized: false, only: false, needsAccessibility: true } } }

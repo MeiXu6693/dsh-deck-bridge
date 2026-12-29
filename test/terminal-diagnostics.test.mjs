@@ -76,12 +76,13 @@ test('current capability subsets never recommend hidden actions or echo source n
   const info = { state: 'off', helper: 'shizuku' }
   const probe = fixture({ inspect: () => ({ schemaVersion: 1, androidTerminal: info, tools, focusedTextInsertion: true }) })
   const readonly = await probe.assemble()
-  assert.match(readonly, /只读/)
+  assert.match(readonly, /只读.*无法操作控件.*停止/)
   assert.doesNotMatch(readonly, /点击|截图|光标插入|编辑及导航键|接管|terminal_open\(|private-field|shizuku/i)
   tools.push('phone_tap', 'phone_type_text', 'phone_press_key')
   info.state = 'recoverable'
   const input = await probe.assemble()
   assert.match(input, /点击.*光标插入.*编辑及导航键.*恢复连接.*terminal_open/)
+  assert.match(input, /clickable-ancestor.*不猜坐标/)
   assert.doesNotMatch(input, /截图|替换字段|接管|private-field|shizuku/i)
 })
 
