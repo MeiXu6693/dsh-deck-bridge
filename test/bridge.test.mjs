@@ -46,7 +46,7 @@ function setup(options = {}) {
     useModalLayer(_panel, open, close) { state.closeLayer = open ? close : null },
     IconChevronLeftOutlineRegular: () => React.createElement('span', { 'data-ui': 'chevron-left' }),
     Button: (props) => React.createElement('button', {
-      'data-page-back': props['data-page-back'], 'aria-label': props['aria-label'],
+      'data-page-back': props['data-page-back'], 'aria-label': props['aria-label'], 'data-deck-row': props['data-deck-row'],
       type: 'button', 'data-ui': 'button', variant: props.variant, size: props.size,
       disabled: props.disabled, onClick: props.onClick,
     }, props.children),
@@ -2142,6 +2142,29 @@ test('本地和远程均在 DSH 中打开关于页，点击具体条目才显示
   }
 })
 
+test('未授予所有文件权限时目录保留位置且不可进入，授权后恢复', async () => {
+  const calls = []
+  const { renderSettings } = setup({ devicePanel: { request: async action => {
+    calls.push(action)
+    return { native: true, supported: true, access: action === 'permission',
+      items: ['Download', 'Documents'].map(name => ({ name, path: '/sdcard/' + name, allowed: false })) }
+  } } })
+  const modal = () => find(renderSettings(), ui('modal'))
+  await find(renderSettings(), rowWith('手机目录')).props.onClick()
+  for (const title of ['Download', 'Documents']) {
+    const row = find(modal(), rowWith(title))
+    assert.equal(row.props.disabled, true)
+    assert.equal(row.props.onClick, undefined)
+  }
+  assert.equal(button(modal(), '添加目录').props.disabled, true)
+  assert.equal(button(modal(), '添加目录').props.onClick, undefined)
+  await find(modal(), rowWith('管理所有文件权限')).props.onClick()
+  assert.deepEqual(calls, ['directories', 'permission'])
+  assert.equal(button(modal(), '添加目录').props.disabled, false)
+  find(modal(), rowWith('Download')).props.onClick()
+  assert.ok(texts(modal()).includes('编辑目录'))
+})
+
 test('手机目录本地可管理，远程只在其他权限下展示不可用原因', async () => {
   for (const remote of [false, true]) {
     const calls = []
@@ -2181,6 +2204,26 @@ test('手机目录本地可管理，远程只在其他权限下展示不可用�
     assert.equal(find(modal(), rowWith('测试目录')), undefined)
     button(modal(), '关闭').props.onClick()
     assert.equal(modal(), undefined)
+  }
+})
+
+test('新宿主默认附诊断日志，可在提交前取消，仍不默认发送会话', async () => {
+  for (const enabled of [true, false]) {
+    const sent = []
+    const { renderSettings } = setup({ devicePanel: { supportsAppLogs: true, request: async (action, data) => {
+      sent.push([action, data])
+      return { id: 'DECK-0123456789ABCDEF0123' }
+    } } })
+    const modal = () => find(renderSettings(), ui('modal'))
+    find(renderSettings(), rowWith('问题反馈')).props.onClick()
+    const toggle = () => find(find(modal(), rowWith('App 诊断日志')), ui('switch'))
+    assert.equal(toggle().props['aria-checked'], true)
+    if (!enabled) toggle().props.onClick()
+    assert.equal(toggle().props['aria-checked'], enabled)
+    find(modal(), n => n.type === 'textarea').props.onChange({ target: { value: 'fixture' } })
+    assert.equal(sent.length, 0)
+    await button(modal(), '提交反馈').props.onClick()
+    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['submit', { message: 'fixture', session: '', files: [], appLogs: enabled }]])
   }
 })
 
