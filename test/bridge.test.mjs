@@ -447,7 +447,12 @@ test('三种连接独立，持久终端启用后才可修改，直接 Root 单�
   enabled = false
   toggle('启用').onClick()
   await tick()
-  assert.equal(settings.androidTerminal, 'root')
+  // 即使持久终端已停用，仍允许用户撤销原有授权。重新开启需要再次检查插件。
+  assert.equal(settings.androidTerminal, 'off')
+  toggle('启用').onClick()
+  await tick()
+  assert.equal(toggle('启用').disabled, true)
+  assert.deepEqual(calls, ['helper', ['root', true], 'root', 'off'])
 })
 
 test('旧客户端仅在官方 CUA 详情页内联设备开关与两种连接方式', () => {
@@ -1238,7 +1243,8 @@ test('主页使用同一份权限快照，悬浮窗未授权时原位显示授�
   assert.equal(find(find(tree, rowWith('悬浮窗')), ui('switch')), undefined)
   assert.equal(find(tree, rowWith('悬浮窗')).children[1] !== undefined, true)
   assert.equal(labels.includes('相机'), false)
-  assert.equal(labels.includes('应用列表'), false)
+  assert.ok(find(tree, rowWith('应用列表')))
+  assert.ok(labels.includes('其他权限'))
   assert.equal(labels.includes('按需权限'), false)
 })
 
