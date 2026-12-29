@@ -23,6 +23,7 @@ function setup(options = {}) {
       state.elements.push(element)
       return element
     },
+    useSyncExternalStore(_subscribe, snapshot) { return snapshot() },
     useRef(initial) {
       const index = hook++
       if (index === hooks.length) hooks.push({ current: initial })
@@ -1590,6 +1591,74 @@ function approvalItem(remember) {
     },
   }
 }
+
+test('本机和远程只显示原接管，收起或卸载不答复，旧按钮不能接管新请求', async () => {
+  for (const local of [true, false]) {
+    const sent = [], published = [], legacy = []
+    let dispose, report, pending = new Map()
+    const port = { postMessage: raw => sent.push(JSON.parse(raw)) }
+    const source = {
+      getSnapshot: () => pending,
+      subscribe(fn) { report = fn; return () => { report = null } },
+    }
+    const { state } = setup({
+      previewSessions: port, document: { documentElement: { lang: 'zh' } },
+      handoffBridge: local ? { postMessage: raw => legacy.push(raw) } : undefined,
+      context: {
+        inject(keys, use) {
+          if (!keys.includes('uiSession')) return
+          use({
+            uiSession: {
+              pendingInteractions: source,
+              registerPendingInteraction(priority) {
+                return (request, delegate) => {
+                  assert.ok(priority(request) < 0)
+                  assert.equal(typeof delegate, 'function')
+                  published.push(request)
+                  pending = new Map([[request.sessionId, request]])
+                  report()
+                  return () => { pending = new Map(); report?.() }
+                }
+              },
+            },
+            effect(start) { dispose = start() },
+          })
+        },
+      },
+    })
+    const rows = state.registrations.filter(({ spec }) => spec.key === 'mcp__deck_phone__hand_to_user')
+    assert.equal(rows.length, 1)
+    const row = rows[0]
+    const view = (session, id) => render(row.component({
+      ...row.spec.inject(session), callId: id, phase: 'start', block: { argsRaw: '{}' },
+    }))
+    assert.ok(sent.some(m => m.watchHandoff === true))
+    const notify = phoneHandoff => port.onmessage({ data: JSON.stringify({ phoneHandoff }) })
+    const original = { sessionId: 'one', callId: 'action-1', main: true }
+    await notify(null)
+    assert.equal(button(view('one', original.callId)), undefined)
+    await notify(original)
+    await notify(original)
+    assert.equal(published.length, 1)
+    assert.equal(published[0].kind, 'deck-phone-handoff')
+    assert.equal(button(view('two', original.callId)), undefined)
+    assert.equal(button(view('one', 'old')), undefined)
+    button(view('one', original.callId), '查看接管').props.onClick()
+    assert.deepEqual(sent.at(-1), { sessionId: 'one', showHandoff: original.callId })
+    assert.equal(legacy.length, 0)
+    assert.ok(!sent.some(m => m.waiting || m.mainDone))
+    await notify(null)
+    assert.equal(pending.size, 0)
+    await notify({ ...original, callId: 'action-2', main: false })
+    assert.equal(button(view('one', original.callId)), undefined)
+    assert.ok(button(view('one', 'action-2'), '查看接管'))
+    dispose()
+    assert.equal(pending.size, 0)
+    assert.equal(port.onmessage, null)
+    assert.ok(sent.some(m => m.watchHandoff === false))
+    assert.equal(sent.filter(m => m.showHandoff).length, 1)
+  }
+})
 
 function floatingFixture() {
   const pending = new Map(), sent = []
