@@ -1675,6 +1675,84 @@ test('system input, saved consent, scrolling choices and closed questions reuse 
   await f.reply(expired.token, [[0]])
   assert.equal(answers.length, 0)
   assert.deepEqual(f.sent.at(-1).cards, [])
+  assert.equal(f.sent.at(-1).waiting, false)
+  f.dispose()
+})
+
+test('one DSH question batch accepts text, single replacements and multiple additions', async () => {
+  const f = floatingFixture(), answers = []
+  let edits = 0, hidden = 0
+  const options = [{ label: 'One' }, { label: 'Two' }]
+  const p = { kind: 'question', key: 'ask', dismissal: 'hide', questions: [
+    { id: 'a', question: 'Describe' },
+    { id: 'b', question: 'Choose', options },
+    { id: 'c', question: 'Add', options, multiSelect: true },
+  ], snapshot: () => ({ channel: 'rpc' }), engage() { edits++ },
+  answer: async value => answers.push(JSON.parse(JSON.stringify(value))), dismiss: async () => { hidden++ } }
+  const send = data => f.port.onmessage({ data: JSON.stringify(data) })
+  f.pending.set('id', p)
+  f.report()
+  assert.equal(f.sent.at(-1).cards.length, 1)
+  const { token, questions } = f.sent.at(-1).cards[0]
+  assert.equal(questions.every(x => x.custom), true)
+  await send({ token, editing: true })
+  assert.equal(edits, 1)
+  const choices = [[], [0], [0, 1]]
+  await send({ token, choices, custom: ['  ', '', ''] })
+  assert.equal(answers.length, 0)
+  await send({ token, choices, custom: ['  文字  ', '另一个', '补充'] })
+  assert.deepEqual(answers, [{ answers: [
+    { id: 'a', selected: [], custom: '文字' }, { id: 'b', selected: [], custom: '另一个' },
+    { id: 'c', selected: ['One', 'Two'], custom: '补充' },
+  ] }])
+  assert.equal(hidden, 1)
+  assert.equal(f.sent.at(-1).waiting, false)
+  f.dispose()
+})
+
+test('an approval rejects free text and retry requires an explicit second submission', async () => {
+  const f = floatingFixture()
+  let calls = 0, reject
+  const p = { kind: 'question', key: 'approval', questions: [approvalItem(false)],
+    snapshot: () => ({ channel: 'waterfall' }),
+    answer() { if (++calls === 1) return new Promise((_, fail) => { reject = fail }) } }
+  f.pending.set('id', p)
+  f.report()
+  const { token } = f.sent.at(-1).cards[0]
+  await f.port.onmessage({ data: JSON.stringify({ token, choices: [[0]], custom: ['yes'] }) })
+  assert.equal(calls, 0)
+  const first = f.reply(token, [[0]])
+  assert.equal(f.sent.at(-1).cards[0].sending, true)
+  await f.reply(token, [[0]])
+  assert.equal(calls, 1)
+  reject(new Error('unavailable'))
+  await first
+  assert.equal(f.sent.at(-1).cards[0].failures, 1)
+  assert.equal(f.sent.at(-1).cards[0].token, token)
+  await f.reply(token, [[1]])
+  assert.equal(calls, 2)
+  assert.equal(f.sent.at(-1).waiting, false)
+  f.dispose()
+})
+
+test('closed or expired questions and stale channels cannot accept an overlay reply', async () => {
+  const f = floatingFixture()
+  let state = { channel: 'waterfall' }, sent = 0
+  f.pending.set('id', { kind: 'question', key: 'q', questions: [approvalItem(false)],
+    snapshot: () => state, answer: () => { sent++ } })
+  f.report()
+  const old = f.sent.at(-1).cards[0].token
+  state = { channel: 'none' }
+  f.report()
+  assert.equal(f.sent.at(-1).waiting, false)
+  state = { channel: 'rpc' }
+  f.report()
+  assert.notEqual(f.sent.at(-1).cards[0].token, old)
+  await f.reply(old, [[0]])
+  state = { channel: 'rpc', autoReject: { remainingMs: 0 } }
+  f.report()
+  assert.equal(f.sent.at(-1).waiting, false)
+  assert.equal(sent, 0)
   f.dispose()
 })
 
