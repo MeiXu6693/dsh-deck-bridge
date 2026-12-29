@@ -1324,6 +1324,28 @@ test('手机工具只接入 DSH handoff，应用授权归 DSH', () => {
   assert.equal(state.registrations.some(({ spec }) => spec.id === 'deck-phone-approval'), false)
 })
 
+test('原生接管事件只触发本会话重读，卸载即取消监听，不轮询', () => {
+  const reads = []
+  const { state } = setup({
+    effects: true,
+    setInterval() { assert.fail('unexpected polling') },
+    bridge: {
+      takeoverEvents: true,
+      getPhoneTakeover(session) { reads.push(session); return '' },
+      acceptPhoneTakeover() { assert.fail('unexpected takeover') },
+    },
+  })
+  const slot = state.registrations.find(entry => entry.spec.id === 'deck-phone-lease')
+  slot.component(slot.spec.inject('one'))
+  assert.deepEqual(reads, ['one'])
+  const listeners = state.listeners['deck-takeover-changed']
+  assert.equal(listeners.length, 1)
+  listeners[0]({ detail: 'another-session' })
+  assert.deepEqual(reads, ['one', 'one'])
+  for (const cleanup of state.effects) cleanup()
+  assert.equal(listeners.length, 0)
+})
+
 test('接管只显示本会话，等待可收起，旧卡片不能抢占新的请求', async () => {
   let pending = '', polls = 0, stops = 0
   const calls = []
