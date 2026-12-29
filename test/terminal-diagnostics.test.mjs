@@ -136,7 +136,7 @@ test('the local bridge reads capabilities from the same session without claiming
     methods.push(message.method)
     const valid = req.headers.authorization === authorization && req.url === '/mcp' &&
       req.headers['x-deck-session'] === hostId + '.primary' &&
-      req.headers['x-deck-cwd'] === '/workspace' && req.headers['x-deck-tool-scope'] === 'automatic'
+      req.headers['x-deck-cwd'] === undefined && req.headers['x-deck-tool-scope'] === 'automatic'
     res.writeHead(valid ? 200 : 401, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: caps }))
   })
@@ -154,7 +154,7 @@ test('the local bridge reads capabilities from the same session without claiming
     effect(start) { cleanup = start() },
   })
   const render = async origin => {
-    const owner = { session: { id: 'primary', header: { origin, cwd: '/workspace' } } }
+    const owner = { session: { id: 'primary', header: { origin, cwd: '/workspace/storage/资料' } } }
     return (await event({}, { agent: owner }, () => ({ contexts: [] }))).contexts
   }
   assert.deepEqual(await render('subagent'), [])
