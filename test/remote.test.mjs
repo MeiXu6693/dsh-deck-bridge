@@ -40,7 +40,7 @@ async function fixture(readyAck = false) {
   const scopeFor = id => ({ hostId: webHost, sessionId: id, agent: { session: { id } } })
   const call = id => transport.rpc('tools/list', {}, scopeFor(id))
   const end = async () => { stream.close(); await done; cleanup(); await transport.close() }
-  return { call, send, tick, sent, end, controller }
+  return { call, send, tick, sent, end, controller, transport, scopeFor }
 }
 
 test('phone stream verifies capability reply and limits tools to the bound session', async () => {
@@ -199,4 +199,25 @@ test('Android backend follows the DSH terminal group across late activation and 
   entries.pop()
   sync()
   assert.deepEqual([...registered], ['shared'])
+})
+
+test('remote click keeps DSH input policy separate from args and preserves controlled guidance', async () => {
+  const { send, tick, sent, end, transport, scopeFor } = await fixture()
+  try {
+    await send({ op: 'reply', id: sent[1].id, result: { schemaVersion: 1, tools: ['phone_list_apps', 'phone_tap'] } })
+    const binding = { ...scopeFor('test'), turnToken: 'turn', refSystemInput: false }
+    const claim = transport.rpc('deck/claimTurn', { token: 'turn' }, binding)
+    await tick()
+    await send({ op: 'reply', id: sent.at(-1).id, result: {} })
+    await claim
+    const tap = transport.call('phone_tap', { ref: '@e3', clicks: 1, _meta: { refSystemInput: true } }, binding)
+    const rejected = assert.rejects(tap, { code: 'unsupported', message: 'Read again' })
+    await tick()
+    const request = sent.at(-1)
+    assert.equal(request.params._meta.refSystemInput, false)
+    assert.equal('_meta' in request.params.arguments, false)
+    const text = JSON.stringify({ error: 'unsupported', agentMessage: 'Read again', message: 'private' })
+    await send({ op: 'reply', id: request.id, result: { isError: true, content: [{ type: 'text', text }] } })
+    await rejected
+  } finally { await end() }
 })

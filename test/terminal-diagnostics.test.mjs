@@ -48,10 +48,23 @@ test('preinstalled Persistent terminals can be disabled while Shizuku is connect
     policy: 'workspace-write', inspect: () => ({ ...caps, androidTerminal: { mode: 'off', helper: 'shizuku' } }) }).assemble()
   assert.doesNotMatch(text, /Shizuku|ADB|Root/i)
   assert.match(text, /持久终端（Persistent terminals）未启用/)
-  assert.match(text, /未提供 terminal_open/)
+  assert.match(text, /插件 → 更多/)
   assert.match(text, /Android 终端已关闭/)
   assert.match(text, /工作区可写.*完全访问/)
-  assert.doesNotMatch(text, /请在 DSH 插件页检查安装|terminal_open\(/)
+  assert.doesNotMatch(text, /请在 DSH 插件页检查安装|terminal_open/)
+})
+
+test('only required phone commands call for opt-in, without hiding independent UI operations', async () => {
+  const row = { ...enabled, enabled: false }
+  const inspect = () => ({ ...caps, tools: ['phone_list_apps', 'phone_launch_app', 'phone_list_elements', 'phone_tap'] })
+  const probe = fixture({ row, inspect })
+  const unavailable = await probe.assemble()
+  assert.match(unavailable, /点击.*仅在必须执行手机命令.*请用户决定.*已授权工具.*bash 运行在 DSH 主机.*不得换通道/)
+  assert.doesNotMatch(unavailable, /terminal_open|adb_shell|shizuku_shell|完全访问|手机连接/)
+  row.enabled = true
+  const ready = await probe.assemble()
+  assert.match(ready, /点击.*terminal_open/)
+  assert.doesNotMatch(ready, /未启用|请用户决定/)
 })
 
 test('the plugin, active tool registry, Android backend and selected connection are independent', async () => {
@@ -82,19 +95,20 @@ test('current capability subsets never recommend hidden actions or echo source n
   info.state = 'recoverable'
   const input = await probe.assemble()
   assert.match(input, /点击.*光标插入.*编辑及导航键.*恢复连接.*terminal_open/)
-  assert.match(input, /clickable-ancestor.*不猜坐标/)
+  assert.match(input, /clickable-ancestor.*遵循审批.*不猜坐标/)
   assert.doesNotMatch(input, /截图|替换字段|接管|private-field|shizuku/i)
 })
 
 test('the DSH step controls CUA and handoff separately from terminal access', async () => {
   const inspect = () => ({ ...caps, tools: ['phone_list_apps', 'phone_launch_app', 'phone_list_elements', 'phone_tap', 'hand_to_user'] })
   const hidden = await fixture({ inspect, cua: false }).assemble()
-  assert.match(hidden, /terminal_open/)
+  assert.match(hidden, /本步未提供手机界面操作工具.*terminal_open/)
   assert.doesNotMatch(hidden, /截图|点击|接管/)
   const toolStep = { agent, declarations: [{ name: 'cua' }] }
   const probe = fixture({ inspect, toolStep })
   const raw = await probe.assemble()
   assert.match(raw, /点击/)
+  assert.match(raw, /本步未提供终端工具/)
   assert.doesNotMatch(raw, /接管|terminal_open\(/)
   toolStep.declarations.push({ name: 'mcp__deck_phone__hand_to_user' })
   assert.match(await probe.assemble(), /请用户接管/)
