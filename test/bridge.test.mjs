@@ -46,9 +46,7 @@ function setup(options = {}) {
     useModalLayer(_panel, open, close) { state.closeLayer = open ? close : null },
     IconChevronLeftOutlineRegular: () => React.createElement('span', { 'data-ui': 'chevron-left' }),
     Button: (props) => React.createElement('button', {
-      'data-page-back': props['data-page-back'], 'aria-label': props['aria-label'], 'data-deck-row': props['data-deck-row'],
-      type: 'button', 'data-ui': 'button', variant: props.variant, size: props.size,
-      disabled: props.disabled, onClick: props.onClick,
+      ...props, type: 'button', 'data-ui': 'button',
     }, props.children),
     Modal: (props) => props.open ? React.createElement('div', {
       'data-ui': 'modal', onClose: props.onClose, description: props.description,
