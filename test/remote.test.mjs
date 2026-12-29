@@ -3,7 +3,8 @@ import test from 'node:test'
 import { installRemote } from '../lib/remote.js'
 
 async function fixture(readyAck = false) {
-  let accept, bridge, cleanup
+  let accept, bridge, cleanup, skill, changes = 0
+  const life = new AbortController()
   const scope = {
     registerPluginStream(owner, name, handler) {
       assert.equal(name, 'dsh-deck-bridge/phone')
@@ -13,7 +14,13 @@ async function fixture(readyAck = false) {
   }
   installRemote({}, {
     get: key => key === 'dsHarnessRemote' ? scope : undefined,
-    inject: () => ({}),
+    inject(keys, start) {
+      if (keys.includes('skills')) start({
+        skills: { registerProvider(create) { skill = create({ signal: life.signal, invalidate: () => changes++ }) } },
+        get: () => undefined, sandboxPolicy: { resolve: () => ({ mode: 'workspace-write' }) },
+      })
+      return {}
+    },
     effect: callback => { cleanup = callback() },
     provide: (key, value) => { if (key === 'deckPhoneBridge') bridge = value },
   })
@@ -40,8 +47,32 @@ async function fixture(readyAck = false) {
   const scopeFor = id => ({ hostId: webHost, sessionId: id, agent: { session: { id } } })
   const call = id => transport.rpc('tools/list', {}, scopeFor(id))
   const end = async () => { stream.close(); await done; cleanup(); await transport.close() }
-  return { call, send, tick, sent, end, controller, transport, scopeFor }
+  return { call, send, tick, sent, end, controller, transport, scopeFor, skill, changes: () => changes }
 }
+
+test('only a bound session can load the terminal skill and listing never probes again', async () => {
+  const { send, tick, sent, end, skill, changes, scopeFor } = await fixture()
+  const view = { scope: scopeFor('test').agent }
+  try {
+    assert.deepEqual(await skill.list(view), [])
+    await send({ op: 'reply', id: sent[1].id, result: { schemaVersion: 1, tools: ['phone_list_apps'] } })
+    assert.equal(changes(), 1)
+    assert.deepEqual(await skill.list({ scope: scopeFor('other').agent }), [])
+    const [entry] = await skill.list(view)
+    assert.equal(entry.name, 'android-terminal')
+    assert.equal(sent.length, 2)
+    const pending = skill.get(entry, view)
+    await tick()
+    assert.equal(sent[2].method, 'phone/capabilities')
+    await send({ op: 'reply', id: sent[2].id,
+      result: { schemaVersion: 1, androidTerminal: { state: 'off', label: 'untrusted' } } })
+    const result = await pending
+    assert.match(result.content, /终端已关闭/)
+    assert.doesNotMatch(result.content, /untrusted|terminal_open/)
+  } finally { await end() }
+  assert.equal(changes(), 2)
+  assert.deepEqual(await skill.list(view), [])
+})
 
 test('phone stream verifies capability reply and limits tools to the bound session', async () => {
   const { call, send, tick, sent, end } = await fixture()
@@ -205,7 +236,7 @@ test('remote click keeps DSH input policy separate from args and preserves contr
   const { send, tick, sent, end, transport, scopeFor } = await fixture()
   try {
     await send({ op: 'reply', id: sent[1].id, result: { schemaVersion: 1, tools: ['phone_list_apps', 'phone_tap'] } })
-    const binding = { ...scopeFor('test'), turnToken: 'turn', refSystemInput: false }
+    const binding = { ...scopeFor('test'), turnToken: 'turn', refSystemInput: false, nativeAction: 'ACTION_LONG_CLICK' }
     const claim = transport.rpc('deck/claimTurn', { token: 'turn' }, binding)
     await tick()
     await send({ op: 'reply', id: sent.at(-1).id, result: {} })
@@ -215,6 +246,7 @@ test('remote click keeps DSH input policy separate from args and preserves contr
     await tick()
     const request = sent.at(-1)
     assert.equal(request.params._meta.refSystemInput, false)
+    assert.equal(request.params._meta.nativeAction, 'ACTION_LONG_CLICK')
     assert.equal('_meta' in request.params.arguments, false)
     const text = JSON.stringify({ error: 'unsupported', agentMessage: 'Read again', message: 'private' })
     await send({ op: 'reply', id: request.id, result: { isError: true, content: [{ type: 'text', text }] } })

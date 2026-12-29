@@ -1591,6 +1591,93 @@ function approvalItem(remember) {
   }
 }
 
+function floatingFixture() {
+  const pending = new Map(), sent = []
+  const port = { postMessage(raw) { sent.push(JSON.parse(raw)) } }
+  let report, dispose
+  const source = {
+    getSnapshot: () => pending,
+    subscribe(fn) { report = fn; return () => { report = null } },
+  }
+  setup({ previewSessions: port, context: {
+    inject(keys, use) {
+      if (keys.includes('uiSession')) use({
+        uiSession: { pendingInteractions: source }, effect: start => { dispose = start() },
+      })
+    },
+  } })
+  return { pending, sent, report: () => report(), dispose: () => dispose(), port,
+    reply: (token, choices, remember = false) => port.onmessage({ data: JSON.stringify({ token, choices, remember }) }) }
+}
+
+test('overlay follows arbitrary DSH pending domains, scopes answers and clears on unload', async () => {
+  const f = floatingFixture(), answered = []
+  const tool = { kind: 'approval', key: 'same', answerable: true, toolName: 'probe',
+    answer: async result => answered.push(result) }
+  f.pending.set('one', { kind: 'extension', key: 'private', message: 'hidden content' })
+  f.pending.set('two', tool)
+  f.report()
+  const card = f.sent.at(-1).cards[0]
+  assert.equal(f.sent.at(-1).waiting, true)
+  assert.doesNotMatch(JSON.stringify(f.sent), /hidden content/)
+  const count = f.sent.length
+  f.report()
+  assert.equal(f.sent.length, count)
+  f.pending.set('two', { ...tool })
+  await f.reply(card.token, [[0]])
+  f.report()
+  const current = f.sent.at(-1).cards[0].token
+  assert.notEqual(current, card.token)
+  await f.reply(current, [[0]], true)
+  await f.reply(current, [[3]])
+  assert.deepEqual(answered, [])
+  await f.reply(current, [[0]])
+  await f.reply(current, [[1]])
+  assert.deepEqual(answered, ['allowed-once'])
+  f.pending.delete('two')
+  f.report()
+  assert.equal(f.sent.at(-1).waiting, true)
+  f.pending.clear()
+  f.report()
+  assert.equal(f.sent.at(-1).waiting, false)
+  f.dispose()
+  assert.equal(f.port.onmessage, null)
+})
+
+test('system input, saved consent, scrolling choices and closed questions reuse the original answer', async () => {
+  const f = floatingFixture(), answers = []
+  let closed = false, changed
+  const offer = (...questions) => {
+    f.pending.set('id', { kind: 'question', key: 'card', questions,
+      subscribe(fn) { changed = fn; return () => {} },
+      snapshot: () => ({ channel: 'waterfall', closed }),
+      answer: async value => answers.push(JSON.parse(JSON.stringify(value))) })
+    f.report()
+    return f.sent.at(-1).cards[0]
+  }
+  const app = offer(approvalItem(true))
+  assert.equal(app.questions[0].remember, true)
+  assert.match(app.questions[0].detail, /Probe/)
+  await f.reply(app.token, [[0]], true)
+  assert.deepEqual(answers.pop().answers, [{ id: 'cua-app-access', selected: ['Always allow'] }])
+  const system = offer({ ...approvalItem(false), id: 'cua-system-input' })
+  await f.reply(system.token, [[1]])
+  assert.deepEqual(answers.pop().answers, [{ id: 'cua-system-input', selected: ['Deny'] }])
+  const item = { id: 'a', question: 'Pick', options: Array.from({ length: 30 }, (_, i) => ({ label: String(i) })) }
+  const batch = offer(item, { ...item, id: 'b', multiSelect: true })
+  await f.reply(batch.token, [[2, 3], [0]])
+  assert.equal(answers.length, 0)
+  await f.reply(batch.token, [[29], [1, 28]])
+  assert.deepEqual(answers.pop().answers, [{ id: 'a', selected: ['29'] }, { id: 'b', selected: ['1', '28'] }])
+  const expired = offer(item)
+  closed = true
+  changed()
+  await f.reply(expired.token, [[0]])
+  assert.equal(answers.length, 0)
+  assert.deepEqual(f.sent.at(-1).cards, [])
+  f.dispose()
+})
+
 function composerBox(pending) {
   const pendingMap = new Map()
   if (pending) pendingMap.set('session-test', pending)
