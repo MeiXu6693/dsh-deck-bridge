@@ -63,7 +63,8 @@ function setup(options = {}) {
     }, props.options.map(option => React.createElement('button', {
       type: 'button', key: option.value, 'data-option': option.value,
       'aria-checked': option.value === props.value,
-      onClick: () => { if (!props.disabled && option.value !== props.value) props.onChange(option.value); },
+      disabled: Boolean(props.disabled || option.disabled),
+      onClick: () => { if (!props.disabled && !option.disabled && option.value !== props.value) props.onChange(option.value); },
     }, option.label))),
     Tag: (props) => React.createElement('span', { 'data-ui': 'tag', 'data-tone': props.tone || 'outline' }, props.children),
     Menu: (props) => props.open
@@ -304,7 +305,7 @@ function androidPage({ state, resetHooks }) {
   }
 }
 
-test('旧版基础控制入口复用两项系统授权，查看详情不切屏或开启助手', () => {
+test('基础控制详情仅管理无障碍，查看详情不切屏或开启助手', () => {
   const calls = []
   const rows = [
     { key: 'accessibility', title: '无障碍', status: '去开启' },
@@ -320,16 +321,18 @@ test('旧版基础控制入口复用两项系统授权，查看详情不切屏�
     openPermissionTarget(key) { calls.push(key); return true },
   } }))
   const basic = find(page(), rowWith('基础控制'))
-  assert.ok(texts(basic).join('').includes('默认数字助理 已设置'))
+  assert.ok(texts(basic).join('').includes('无障碍 去开启'))
+  assert.doesNotMatch(texts(basic).join(''), /默认数字助理/)
   basic.props.onClick()
   const modal = find(page(), ui('modal'))
   assert.ok(texts(modal).join('').includes('不会切换屏幕'))
-  for (const entry of rows) find(modal, rowWith(entry.title)).props.onClick()
-  assert.deepEqual(calls, ['accessibility', 'assistant'])
+  assert.equal(find(modal, rowWith('默认数字助理')), undefined)
+  find(modal, rowWith('无障碍')).props.onClick()
+  assert.deepEqual(calls, ['accessibility'])
   assert.equal(settings.operationScreen, 'secondary')
 })
 
-test('新版只在手机连接管理两项权限，最后一个高级连接关闭前可取消', () => {
+test('默认助理只在通知与后台任务，最后一个高级连接关闭前可取消', () => {
   for (const enabled of [false, true]) {
     const calls = []
     const settings = {
@@ -345,7 +348,10 @@ test('新版只在手机连接管理两项权限，最后一个高级连接关�
       setPhoneSource(key, on) { calls.push([key, on]); settings.phoneSources[key] = on; return { ok: true } },
     } })
     const home = box.renderSettings()
-    for (const title of ['无障碍', '默认数字助理']) assert.equal(find(home, rowWith(title)), undefined)
+    assert.equal(find(home, rowWith('无障碍')), undefined)
+    const background = home.children.find(section => texts(section).includes('通知与后台任务'))
+    assert.ok(find(background, rowWith('默认数字助理')))
+    assert.equal(texts(home).filter(label => label === '默认数字助理').length, 1)
     box.resetView()
     const page = androidPage(box)
     const toggle = title => find(find(page(), rowWith(title)), ui('switch')).props
@@ -373,14 +379,27 @@ test('仅基础控制时保持主屏，开关与权限详情分别响应', () =>
     setOperationScreen(value) { calls.push(value); return true },
     setPhoneSource(key, on) { calls.push([key, on]); return { ok: true } },
   } }))
-  find(page(), n => n.props?.['data-option'] === 'secondary').props.onClick()
-  assert.ok(texts(page()).join('').includes('副屏需要'))
+  const summary = texts(page()).join('')
+  assert.ok(summary.indexOf('副屏需要') > summary.indexOf('操作屏幕'))
+  assert.ok(summary.indexOf('副屏需要') < summary.indexOf('手机连接'))
+  const secondary = find(page(), n => n.props?.['data-option'] === 'secondary')
+  assert.equal(secondary.props.disabled, true)
+  secondary.props.onClick()
+  assert.deepEqual(calls, [])
   const basic = find(page(), rowWith('基础控制'))
   assert.ok(find(basic, n => n.props?.['data-deck-setting'] === 'basic:off'))
   find(basic, ui('switch')).props.onClick()
   assert.deepEqual(calls, [])
   button(find(page(), ui('modal')), '确认关闭').props.onClick()
   assert.deepEqual(calls, [['basic', false]])
+})
+
+test('失去唯一无障碍服务时手机连接提示重新开启', () => {
+  const settings = { operationScreen: 'main', permissionGroups,
+    phoneSources: { basic: { enabled: true, authorized: false, only: false, needsAccessibility: true } } }
+  const page = androidPage(setup({ settings, bridge: { setOperationScreen() {}, setPhoneSource() {} } }))
+  assert.match(texts(find(page(), rowWith('基础控制'))).join(''), /无障碍服务已断开，请重新开启/)
+  assert.match(texts(page()).join(''), /手机连接 → 基础控制/)
 })
 
 test('三种连接独立，持久终端启用后才可修改，直接 Root 单独控制', async () => {
@@ -1052,7 +1071,7 @@ test('更新按钮检查运行时、Android Use 插件与 APK，插件进入一�
   button(find(about, rowWith('APP 版本')), '检查更新').props.onClick()
   const modal = find(renderSettings(), ui('modal'))
   assert.equal(modal.props.description, undefined)
-  assert.ok(find(find(modal, rowWith('运行时通道')), ui('segmented')))
+  assert.ok(find(find(modal, rowWith('DSH 运行时通道')), ui('segmented')))
   assert.ok(texts(find(modal, rowWith('DSH 运行时'))).some(text => text.includes('0.4.2 → 0.4.3')))
   for (const name of ['DSH 运行时', 'Android Use 插件', 'APP 版本']) {
     assert.ok(find(modal, rowWith(name)))
@@ -1881,7 +1900,7 @@ test('远程共用 DSH 更新弹窗，检查及更新只包含当前主机插件
   button(find(tree, rowWith('APP 版本')), '检查更新').props.onClick()
   const modal = find(renderSettings(), ui('modal'))
   assert.equal(find(modal, rowWith('DSH 运行时')), undefined)
-  assert.equal(find(modal, rowWith('运行时通道')), undefined)
+  assert.equal(find(modal, rowWith('DSH 运行时通道')), undefined)
   assert.equal(find(modal, ui('segmented')), undefined)
   button(find(modal, rowWith('Android Use 插件')), '更新').props.onClick()
   button(find(modal, rowWith('APP 版本')), '更新').props.onClick()
