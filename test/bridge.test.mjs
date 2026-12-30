@@ -607,7 +607,9 @@ test('不支持基础控制详情的旧版仍可从通知与后台任务进入�
 
 function wakeSettings({ bundle = {}, phase = 'standby', remote = false } = {}) {
   const name = '@deepseek-ai/dsh-experimental-voice-input-bundle'
-  const settings = { vendorWake: false, voiceAutoSubmit: false }
+  const settings = { vendorWake: false, voiceAutoSubmit: false, voiceConfirmation: {
+    vendorWake: '确认唤醒录音', voiceAutoSubmit: '确认直接发送', enable: '开启', cancel: '取消',
+  } }
   const requested = [], checked = [], disposers = {}
   const pluginManager = { async listBundles({ names }) {
     checked.push(...names)
@@ -670,16 +672,47 @@ test('内置语音输入待机可用，两个开关只出现在二级页且等�
   const page = box.renderSettings()
   assert.equal(page.props['aria-label'], '语音唤醒')
   assert.equal(find(page, rowWith('通知')), undefined)
-  for (const title of ['厂商语音唤醒', '自动输入指令']) {
-    find(find(page, rowWith(title)), ui('switch')).props.onClick()
+  const expected = []
+  for (const [title, key] of [['厂商语音唤醒', 'vendorWake'], ['自动输入指令', 'voiceAutoSubmit']]) {
+    const toggle = () => find(find(box.renderSettings(), rowWith(title)), ui('switch'))
+    assert.equal(toggle().props['aria-checked'], false)
+    toggle().props.onClick()
+    const dialog = find(box.renderSettings(), ui('modal'))
+    assert.equal(dialog.props.description, box.settings.voiceConfirmation[key])
+    assert.equal(button(dialog, '取消').props['data-modal-autofocus'], true)
+    assert.equal(button(dialog, '开启').props['data-deck-voice-confirm'], key)
+    button(dialog, '取消').props.onClick()
+    assert.equal(find(box.renderSettings(), ui('modal')), undefined)
+    assert.deepEqual(box.requested, expected)
+    toggle().props.onClick()
+    button(find(box.renderSettings(), ui('modal')), '开启').props.onClick()
+    expected.push([key, true])
+    assert.deepEqual(box.requested, expected)
+    assert.equal(toggle().props['aria-checked'], false)
   }
-  assert.deepEqual(box.requested, [['vendorWake', true], ['voiceAutoSubmit', true]])
-  assert.equal(find(box.renderSettings(), ui('switch')).props['aria-checked'], false)
   find(page, element => element.props['data-page-back'] === '').props.onClick()
   box.entry().props.onClick()
   box.renderSettings()
   box.state.closeLayer()
   assert.ok(box.entry())
+  box.close()
+})
+
+test('语音确认随应用离开前台而取消，关闭已启用的开关无需再确认', async () => {
+  const box = wakeSettings()
+  box.settings.voiceAutoSubmit = true
+  box.entry()
+  await new Promise(resolve => setImmediate(resolve))
+  box.entry().props.onClick()
+  const toggle = title => find(find(box.renderSettings(), rowWith(title)), ui('switch'))
+  toggle('厂商语音唤醒').props.onClick()
+  assert.ok(find(box.renderSettings(), ui('modal')))
+  for (const hide of box.state.listeners['deck-update-background']) hide()
+  assert.equal(find(box.renderSettings(), ui('modal')), undefined)
+  assert.deepEqual(box.requested, [])
+  toggle('自动输入指令').props.onClick()
+  assert.deepEqual(box.requested, [['voiceAutoSubmit', false]])
+  assert.equal(find(box.renderSettings(), ui('modal')), undefined)
   box.close()
 })
 
