@@ -1218,6 +1218,59 @@ test('每日检查开关默认开启，可关闭，手动检查照常工作', ()
   assert.equal(manual, 2)
 })
 
+test('自动检查时间与结果独立显示，手动检查不会覆盖，旧 APK 没有虚构记录', () => {
+  const check = { checkedAt: new Date(2026, 11, 30, 9, 5).getTime(), result: 'partial' }
+  const bridge = {
+    setDailyDeckUpdates() { return true },
+    checkDeckUpdates() { return true },
+    downloadDeckUpdate() { return true },
+  }
+  const view = setup({ settings: { dailyUpdateCheck: check }, bridge })
+  const before = view.renderSettings()
+  const summary = '上次自动检查 2026-12-30 09:05 · 有可用更新，部分项目下次进入时重试'
+  assert.ok(texts(before).includes(summary))
+  button(find(before, rowWith('APP 版本')), '检查更新').props.onClick()
+  const toggle = find(view.renderSettings(), rowWith('每日自动检测更新'))
+  assert.ok(texts(toggle).some(text => text.includes(summary)))
+  const older = setup({ settings: {}, bridge })
+  assert.ok(!texts(older.renderSettings()).some(text => text.includes('自动检查')))
+})
+
+test('语音后台保持页面时隐藏提醒，重新进入后才可主动推迟', () => {
+  let foreground = false
+  let offered = false
+  const actions = []
+  const { state, renderSettings } = setup({
+    effects: true, document: { hidden: false, addEventListener() {}, removeEventListener() {} },
+    setTimeout: () => 1, clearTimeout() {},
+    bridge: {
+      dailyDeckUpdates() {
+        if (!foreground || offered) return null
+        offered = true
+        return JSON.stringify({ action: 'daily-1', rows: { plugin: { phase: 'available', version: '1.2.3' } } })
+      },
+      dismissDailyDeckUpdates(id) { actions.push(['dismiss', id]); return true },
+      downloadDeckUpdate(id) { actions.push(['download', id]); return true },
+    },
+  })
+  const index = state.registrations.findIndex(r => r.spec.id === 'deck-daily-updates')
+  assert.equal(renderSettings(index), null)
+  foreground = true
+  state.listeners['deck-update-foreground'][0]()
+  assert.ok(find(renderSettings(index), ui('modal')))
+  foreground = false
+  state.listeners['deck-update-background'][0]()
+  assert.equal(renderSettings(index), null)
+  assert.deepEqual(actions, [])
+  foreground = true
+  offered = false
+  state.listeners['deck-update-foreground'][0]()
+  button(renderSettings(index), '稍后').props.onClick()
+  assert.deepEqual(actions, [['dismiss', 'daily-1']])
+  assert.equal(renderSettings(index), null)
+  state.effects.forEach(cleanup => cleanup())
+})
+
 test('每日弹窗忽略待核对和失败项，单项也提醒，超时不下载', () => {
   let pending = true
   const timers = new Map()
@@ -1233,6 +1286,7 @@ test('每日弹窗忽略待核对和失败项，单项也提醒，超时不下�
           runtime: { phase: 'verify' }, plugin: { phase: 'checkfailed' }, apk: { phase: 'available', version: '1.2.3' },
         } })
       },
+      dismissDailyDeckUpdates(key) { calls.push(['dismiss', key]); return true },
       downloadDeckUpdate(key) { calls.push(key); return true },
     },
   })
@@ -1246,6 +1300,11 @@ test('每日弹窗忽略待核对和失败项，单项也提醒，超时不下�
   close()
   assert.equal(renderSettings(index), null)
   assert.deepEqual(calls, [])
+  pending = true
+  state.listeners['deck-update-foreground'][0]()
+  const next = find(renderSettings(index), ui('modal'))
+  next.props.onClose()
+  assert.deepEqual(calls, [['dismiss', 'daily-once']])
   state.effects.forEach(cleanup => cleanup())
 })
 
