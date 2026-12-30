@@ -1411,6 +1411,13 @@ test('配置文件通过 Bridge 弹窗读取，用原版本保存修改', async 
   assert.equal(group.props.style.alignItems ?? 'stretch', 'stretch')
   assert.equal(field.props.value, '- merge: {}')
   assert.equal(field.props.style, undefined, '文本框不该自带内联样式')
+  assert.equal(field.props.rows, 16)
+  assert.equal(field.props.readOnly, false)
+  assert.equal(field.props.onKeyDown, undefined, '回车交给浏览器换行')
+  const draft = '- merge:\n    enabled: true'
+  field.props.onChange({ target: { value: draft } })
+  assert.equal(requests.length, 1, '编辑多行内容时不自动保存')
+  assert.equal(find(renderSettings(1), element => element.type === 'textarea').props.value, draft)
   field.props.onChange({ target: { value: '- merge: {enabled: true}' } })
   const save = button(renderSettings(1), '保存')
   await save.props.onClick()
@@ -1419,6 +1426,7 @@ test('配置文件通过 Bridge 弹窗读取，用原版本保存修改', async 
     { id: 2, action: 'save', revision: 'first', text: '- merge: {enabled: true}' },
   ])
   assert.ok(texts(renderSettings(1)).includes('已保存。重启 DSH 后生效。'))
+  assert.equal(find(renderSettings(1), element => element.type === 'textarea').props.readOnly, true)
   const exportFile = button(renderSettings(1), '导出')
   await exportFile.props.onClick()
   assert.deepEqual(requests[2], { id: 3, action: 'export' })
