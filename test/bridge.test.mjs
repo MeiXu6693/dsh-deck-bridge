@@ -605,6 +605,116 @@ test('不支持基础控制详情的旧版仍可从通知与后台任务进入�
   }
 })
 
+function wakeSettings({ bundle = {}, phase = 'standby', remote = false } = {}) {
+  const name = '@deepseek-ai/dsh-experimental-voice-input-bundle'
+  const settings = { vendorWake: false, voiceAutoSubmit: false }
+  const requested = [], checked = [], disposers = {}
+  const pluginManager = { async listBundles({ names }) {
+    checked.push(...names)
+    return { ok: true, value: bundle ? [{
+      name, official: true, availability: 'installation', installed: false, enabled: true, ...bundle,
+    }] : [] }
+  } }
+  const speech = {
+    async catalog() {
+      checked.push('catalog')
+      return { ok: true, value: {
+        selection: { providerId: 'chosen' },
+        providers: [{ id: 'other', preparation: { phase: 'ready' } }, { id: 'chosen', preparation: { phase } }],
+      } }
+    },
+    transcribe() { assert.fail('检查设置时不能转写录音') },
+  }
+  const box = setup({
+    effects: true, settings, remoteSettings: remote ? { postMessage() {} } : undefined,
+    bridge: { requestVoiceSetting(key, on) { requested.push([key, on]); return true } },
+    context: { inject([key], use) {
+      if (key === 'remote.pluginManager' || key === 'remote.speech') {
+        use({ remote: { pluginManager, speech }, effect(fn) { disposers[key] = fn() } })
+      }
+    } },
+  })
+  const entry = () => find(box.renderSettings(), rowWith('语音唤醒'))
+  const close = () => { for (const cleanup of box.state.effects) cleanup() }
+  return { ...box, entry, close, checked, requested, settings, disposers, name }
+}
+
+test('缺少官方语音输入或未启用时置灰，远程连接不检查远端插件', async () => {
+  for (const config of [
+    { bundle: null }, { bundle: { official: false } }, { bundle: { availability: 'missing', installed: true } },
+    { bundle: { enabled: false } }, { remote: true },
+  ]) {
+    const box = wakeSettings(config)
+    assert.equal(box.entry().props.disabled, true)
+    await new Promise(resolve => setImmediate(resolve))
+    const row = box.entry()
+    assert.equal(row.props.disabled, true)
+    assert.equal(row.props.onClick, undefined)
+    assert.match(texts(row).join(''), /官方「语音输入」.*配置好语音识别模型/)
+    if (config.remote) assert.deepEqual(box.checked, [])
+    else if (config.bundle?.enabled !== false) assert.match(texts(row).join(''), /安装/)
+    assert.equal(box.checked.includes('catalog'), false)
+    assert.deepEqual(box.requested, [])
+    box.close()
+  }
+})
+
+test('内置语音输入待机可用，两个开关只出现在二级页且等待手机确认', async () => {
+  const box = wakeSettings()
+  const main = box.renderSettings()
+  assert.equal(find(main, rowWith('厂商语音唤醒')), undefined)
+  assert.equal(find(main, rowWith('自动输入指令')), undefined)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(box.checked, [box.name, 'catalog'])
+  box.entry().props.onClick()
+  const page = box.renderSettings()
+  assert.equal(page.props['aria-label'], '语音唤醒')
+  assert.equal(find(page, rowWith('通知')), undefined)
+  for (const title of ['厂商语音唤醒', '自动输入指令']) {
+    find(find(page, rowWith(title)), ui('switch')).props.onClick()
+  }
+  assert.deepEqual(box.requested, [['vendorWake', true], ['voiceAutoSubmit', true]])
+  assert.equal(find(box.renderSettings(), ui('switch')).props['aria-checked'], false)
+  find(page, element => element.props['data-page-back'] === '').props.onClick()
+  box.entry().props.onClick()
+  box.renderSettings()
+  box.state.closeLayer()
+  assert.ok(box.entry())
+  box.close()
+})
+
+test('按选中模型提示配置，插件管理器断开时退出二级页并忽略之前的查询', async () => {
+  const box = wakeSettings({ phase: 'unprepared', bundle: { availability: 'profile', installed: true } })
+  box.entry()
+  await new Promise(resolve => setImmediate(resolve))
+  const row = box.entry()
+  assert.match(texts(row).join(''), /配置好语音识别模型/)
+  row.props.onClick()
+  assert.ok(find(box.renderSettings(), rowWith('自动输入指令')))
+  box.disposers['remote.pluginManager']()
+  assert.equal(box.entry().props.disabled, true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(box.entry().props.disabled, true)
+  assert.deepEqual(box.requested, [])
+  box.close()
+})
+
+test('设置重新获得焦点时检查插件卸载状态，不改写已有语音偏好', async () => {
+  const bundle = { availability: 'profile', installed: true }
+  const box = wakeSettings({ bundle })
+  box.settings.vendorWake = true
+  box.entry()
+  await new Promise(resolve => setImmediate(resolve))
+  const row = box.entry()
+  assert.ok(texts(row).includes('已开启'))
+  bundle.availability = 'missing'
+  for (const read of box.state.listeners.focus) read()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(box.entry().props.disabled, true)
+  assert.deepEqual(box.requested, [])
+  box.close()
+})
+
 test('主页权限行整行可点并走 openPermissionTarget', () => {
   const opened = []
   const rows = [
