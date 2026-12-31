@@ -683,6 +683,19 @@ test('内置语音输入待机可用，两个开关只出现在二级页且等�
   box.close()
 })
 
+test('按手机返回的默认开启状态显示锁屏唤醒，关闭无需再次确认', async () => {
+  const box = wakeSettings()
+  box.settings.lockedWake = true
+  box.entry()
+  await new Promise(resolve => setImmediate(resolve))
+  box.entry().props.onClick()
+  const toggle = find(find(box.renderSettings(), rowWith('锁屏语音唤醒')), ui('switch'))
+  assert.equal(toggle.props['aria-checked'], true)
+  toggle.props.onClick()
+  assert.deepEqual(box.requested, [['lockedWake', false]])
+  box.close()
+})
+
 test('锁屏语音单独确认，取消不改变授权，确认操作与开关标识一致', async () => {
   const box = wakeSettings()
   box.settings.lockedWake = false
