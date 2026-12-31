@@ -405,14 +405,14 @@
 
 ## 0.6.1
 
-- 组合包附带旧 `dsh-deck-phone`，但默认停用；Android Use 仍独占设备租约和接管入口，回退时先停用 CUA 再启用旧 Phone。
+- 该版本由 Android Use 独占设备租约和接管入口，随包的兼容组件默认停用。
 - 本地验收可使用独立暂存目录和本地打包的组件；仓库依赖规格不写入机器路径。
 - Android 上官方 `ui-cua` 宿主逻辑与桌面客户端分开加载后，Bridge 在缺失时只挂载官方 `cuaAccess` Remote，提供「自动电脑操作」总开关，并沿用官方待处理问题呈现首次使用说明、应用授权、风险提示和「再次询问」恢复路径。
 
 ## 0.6.0
 
 - 组合包更名为 Android Use，中英文 `meta.title` 均为 `Android Use`，仅装配 `dsh-deck-bridge`、`dsh-deck-touch`、`dsh-cua-android` 三个独立插件。
-- 手机控制改用 `dsh-cua-android` 提供方，保留设置页、Touch、接管卡片与授权流程；不再装配旧 `dsh-deck-phone`，需要回退时使用上一版组合包。
+- 手机控制改用 `dsh-cua-android` 提供方，保留设置页、Touch、接管卡片与授权流程。
 - 本地联调锁定 Android 提供方的 GitHub 提交，发布前需改为已发布的精确版本并重新生成锁文件。
 
 ## 0.5.5
@@ -443,13 +443,13 @@
 
 ## 0.5.0
 
-- 恢复为组合包，但改用 DSH 官方 bundle 机制：`dependencies` + `bundleDependencies` 声明 `dsh-deck-touch` 0.2.5、`dsh-deck-phone` 0.2.0，`cordis.patch.yml` 插入三行。插件列表只出现一个「DSH Deck」，详情里可以逐行启停。
+- 恢复为组合包，改用 DSH 官方 bundle 机制。通过 `dependencies` 和 `bundleDependencies` 声明组件，`cordis.patch.yml` 插入三行。插件列表只出现一个「DSH Deck」，详情里可以逐行启停。
 - 三个组件仍是独立仓库、独立版本：组合包只负责组装，不再把它们的源码当自己的代码维护。
 - 0.4.0 是过渡版本（只发设置插件，靠 Deck 分别安装三包）；0.5.0 起由组合包统一带组件。
-- 手机控制使用 `dsh-deck-phone` 0.2.0：peer 范围放宽到 `>=0.2.2-rc.5 <0.4.0`，避开 DSH 0.3.x 兼容性预检把 phone 行强制停用。
+- 放宽了当时的组件 peer 范围，解决 DSH 0.3.x 兼容性预检停用组件的问题。
 
 ## 0.4.0
 
 - 去掉组合包：`package.json` 不再声明 `dependencies` / `bundleDependencies`，`cordis.patch.yml` 只插入 `dsh-deck-bridge` 自身。
-- `dsh-deck-touch` 与 `dsh-deck-phone` 改由 Deck 应用作为独立插件分别安装、分别升级，不再随本包发布。
-- 插件更新项的显示名从「Deck 插件组合包」改成「Deck 插件」，并兼容旧宿主分开发送的 touch/phone 行。
+- 其他组件改由 Deck 应用分别安装和升级。
+- 插件更新项的显示名从「Deck 插件组合包」改成「Deck 插件」，并兼容旧宿主分开发送的组件行。

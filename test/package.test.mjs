@@ -47,7 +47,7 @@ test('组合包装配 Bridge、Touch、Android Use、Workflow ，只启用一套
   }
 })
 
-test('发布归档带齐 Bridge、Touch、Android Use、Workflow，不包含旧的手机工具', () => {
+test('发布归档、安装锁和组合包声明的成员完全一致', () => {
   const packInfo = pack(['--dry-run'])
   const paths = new Set(packInfo.files.map(file => file.path))
   for (const expected of ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js']) {
@@ -55,6 +55,12 @@ test('发布归档带齐 Bridge、Touch、Android Use、Workflow，不包含旧�
   }
   const lockText = readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8')
   const locked = JSON.parse(lockText).packages
+  const expected = [...manifest.bundleDependencies].sort()
+  assert.deepEqual(locked[''].dependencies, manifest.dependencies)
+  assert.deepEqual(locked[''].bundleDependencies, manifest.bundleDependencies)
+  assert.deepEqual(Object.keys(locked).filter(path => locked[path].inBundle).sort(),
+    expected.map(name => 'node_modules/' + name))
+  assert.deepEqual([...packInfo.bundled].sort(), expected)
   for (const name of manifest.bundleDependencies) {
     const relative = 'node_modules/' + name + '/package.json'
     assert.ok(paths.has(relative), relative)
@@ -77,8 +83,6 @@ test('发布归档带齐 Bridge、Touch、Android Use、Workflow，不包含旧�
     assert.ok(paths.has('node_modules/' + name + '/lib/index.js') || paths.has('node_modules/' + name + '/lib/client.js'), name)
   }
   assert.doesNotMatch(lockText, /\/(?:home|workspace|Users)\//, 'lockfile must not contain machine paths')
-  assert.doesNotMatch(lockText, /dsh-deck-phone/)
-  assert.ok(![...paths].some(path => path.startsWith('node_modules/dsh-deck-phone/')))
 })
 
 test('浏览器客户端不包含 CUA Remote 兜底副本', () => {

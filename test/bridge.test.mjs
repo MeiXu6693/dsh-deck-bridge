@@ -2625,7 +2625,7 @@ test('本地和远程均在 DSH 中打开关于页，点击具体条目才显示
       devicePanel: { async request(action) {
         calls.push(action)
         return { changes: '本次改进', license: 'MPL-2.0', licenseText: '许可正文',
-          components: [{ name: 'Mika', license: 'Apache-2.0' }] }
+          components: [{ name: 'GVoice Air', license: 'Apache-2.0' }] }
       } },
     })
     const about = find(renderSettings(), rowWith('关于 Deck'))
@@ -2635,7 +2635,7 @@ test('本地和远程均在 DSH 中打开关于页，点击具体条目才显示
     assert.deepEqual(calls, ['about'])
     assert.ok(texts(renderSettings()).includes('关于 DSH Deck'))
     for (const [title, text] of [['项目主页', 'github.com'], ['更新日志', '本次改进'], ['开源许可证', '许可正文'],
-      ['第三方许可', 'Mika'], ['匿名统计标识', '随机生成的安装标识']]) {
+      ['第三方许可', 'GVoice Air'], ['匿名统计标识', '随机生成的安装标识']]) {
       assert.equal(find(renderSettings(), ui('modal')), undefined)
       assert.ok(!texts(renderSettings()).join('').includes('随机生成的安装标识'))
       find(renderSettings(), rowWith(title)).props.onClick()
