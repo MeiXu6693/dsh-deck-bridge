@@ -716,6 +716,39 @@ test('语音确认随应用离开前台而取消，关闭已启用的开关无�
   box.close()
 })
 
+test('按手机返回的默认开启状态显示锁屏唤醒，关闭无需再次确认', async () => {
+  const box = wakeSettings()
+  box.settings.lockedWake = true
+  box.entry()
+  await new Promise(resolve => setImmediate(resolve))
+  box.entry().props.onClick()
+  const toggle = find(find(box.renderSettings(), rowWith('锁屏语音唤醒')), ui('switch'))
+  assert.equal(toggle.props['aria-checked'], true)
+  toggle.props.onClick()
+  assert.deepEqual(box.requested, [['lockedWake', false]])
+  box.close()
+})
+
+test('锁屏语音单独确认，取消不改变授权，确认操作与开关标识一致', async () => {
+  const box = wakeSettings()
+  box.settings.lockedWake = false
+  box.settings.voiceConfirmation = {
+    lockedWakeTitle: '锁屏语音唤醒', lockedWake: '解锁后才发送', cancel: '取消', enable: '开启',
+  }
+  box.entry()
+  await new Promise(resolve => setImmediate(resolve))
+  box.entry().props.onClick()
+  const toggle = () => find(find(box.renderSettings(), rowWith('锁屏语音唤醒')), ui('switch')).props.onClick()
+  toggle()
+  find(box.renderSettings(), ui('modal')).props.onClose()
+  toggle()
+  assert.deepEqual(box.requested, [])
+  const confirm = find(box.renderSettings(), el => el.props?.['data-deck-voice-confirm'] === 'lockedWake')
+  confirm.props.onClick()
+  assert.deepEqual(box.requested, [['lockedWake', true]])
+  box.close()
+})
+
 test('按选中模型提示配置，插件管理器断开时退出二级页并忽略之前的查询', async () => {
   const box = wakeSettings({ phase: 'unprepared', bundle: { availability: 'profile', installed: true } })
   box.entry()
@@ -1471,7 +1504,7 @@ test('主页使用同一份权限快照，悬浮窗未授权时原位显示授�
   assert.equal(find(find(tree, rowWith('悬浮窗')), ui('switch')), undefined)
   assert.equal(find(tree, rowWith('悬浮窗')).children[1] !== undefined, true)
   assert.equal(labels.includes('相机'), false)
-  assert.ok(find(tree, rowWith('应用列表')))
+  assert.equal(find(tree, rowWith('应用列表')), undefined)
   assert.ok(labels.includes('其他权限'))
   assert.equal(labels.includes('按需权限'), false)
 })
@@ -2556,12 +2589,11 @@ test('其他权限在 DSH 内原位展开，通知、电池、悬浮窗和手机
   const tree = renderSettings()
   const section = header(tree)
   assert.equal(find(tree, rowWith('通知使用权')), undefined)
-  for (const item of ['无障碍', '应用列表']) {
-    assert.equal(find(section, rowWith(item)), undefined)
-    find(tree, rowWith(item)).props.onClick()
-  }
+  assert.equal(find(tree, rowWith('应用列表')), undefined)
+  assert.equal(find(section, rowWith('无障碍')), undefined)
+  find(tree, rowWith('无障碍')).props.onClick()
   for (const item of ['相机', '麦克风']) find(section, rowWith(item)).props.onClick()
-  assert.deepEqual(opened, ['accessibility', 'installedApps', 'camera', 'microphone'])
+  assert.deepEqual(opened, ['accessibility', 'camera', 'microphone'])
   for (const item of ['通知', '不限制电池用量', '悬浮窗', '手机助手']) assert.equal(find(section, rowWith(item)), undefined)
   section.props.onClick()
   assert.equal(find(renderSettings(), rowWith('相机')), undefined)
