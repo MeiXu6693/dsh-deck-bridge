@@ -25,7 +25,10 @@ def prepare(channel):
     changes = {}
     for name in package['bundleDependencies']:
         published = tags(name)
-        latest = published['latest']
+        latest = published.get('latest')
+        # npm reserves latest=0.0.0-stage until a new package publishes its first stable build.
+        if name == 'dsh-deck-workflow' and latest in (None, '0.0.0-stage') and channel == 'dev':
+            latest = '0.0.0'
         if not version(latest)[3]:
             raise ValueError(f'{name}@latest is a prerelease')
         candidate = latest

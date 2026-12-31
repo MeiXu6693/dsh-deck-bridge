@@ -14,3 +14,6 @@
     - id: dsh-cua-android
       name: dsh-cua-android
       inject: [cuaEnabled, deckPhoneBridge, computerUse]
+    - id: dsh-deck-workflow
+      name: dsh-deck-workflow
+      inject: [skills, deckPhoneBridge, cuaEnabled, computerUse, tools]
