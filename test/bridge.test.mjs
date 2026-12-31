@@ -668,7 +668,7 @@ test('缺少官方语音输入或未启用时置灰，远程连接不检查远�
     const row = box.entry()
     assert.equal(row.props.disabled, true)
     assert.equal(row.props.onClick, undefined)
-    assert.match(texts(row).join(''), /官方「语音输入」.*配置好语音识别模型/)
+    assert.match(texts(row).join(''), /官方「语音输入」.*默认识别模型/)
     if (config.remote) assert.deepEqual(box.checked, [])
     else if (config.bundle?.enabled !== false) assert.match(texts(row).join(''), /安装/)
     assert.equal(box.checked.includes('catalog'), false)
@@ -3085,4 +3085,33 @@ test('唤醒响应模型只使用当前目录，按提供商区分同名模型�
   choose('响应模型', 'primary')
   assert.deepEqual(writes, [['', '', 'high'], ['p2', 'one', ''], ['p1', 'one', ''], ['p1', 'one', 'high'], ['', '', '']])
   assert.deepEqual(box.requested, [])
+})
+
+test('未指定识别模型沿用官方自动顺序，录音中途不切换服务', async () => {
+  for (const mode of ['auto', 'local', 'changed', 'explicit']) {
+    const v = voiceFixture()
+    const local = { id: 'sensevoice-local', preparation: { phase: 'ready' } }
+    const online = { id: 'deepseek-asr', preparation: { phase: mode === 'auto' ? 'ready' : 'unavailable' } }
+    v.catalog.providers = [local, online]
+    v.catalog.selection = mode === 'explicit' ? { providerId: online.id } : mode === 'auto' ? undefined : { providerId: 'auto' }
+    await v.send('begin')
+    if (mode === 'explicit') {
+      assert.equal(v.replies.at(-1).status, 'signin')
+      assert.equal(v.calls.length, 0)
+    } else {
+      assert.equal(v.replies.at(-1).status, 'ready')
+      await v.send('audio', { chunk: 'UklGRg==' })
+      if (mode === 'changed') online.preparation.phase = 'ready'
+      await v.send('finish')
+      if (mode === 'changed') {
+        assert.equal(v.replies.at(-1).status, 'changed')
+        assert.equal(v.calls.length, 0)
+      } else {
+        assert.equal(v.calls.length, 1)
+        assert.equal(v.calls[0].args.providerId, mode === 'auto' ? online.id : local.id)
+        assert.equal(v.calls[0].args.language, 'auto')
+      }
+    }
+    v.close()
+  }
 })
