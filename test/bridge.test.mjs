@@ -2916,6 +2916,41 @@ test('配置摘要默认读取，长列表不展示正文，本地和远程均�
   }
 })
 
+test('一项配置摘要控制原文，取消后不再附加，远程只用主机返回的用户配置', async () => {
+  for (const source of ['local', 'remote']) for (const include of [false, true]) {
+    const sent = []
+    const user = { providers: { privateName: { models: [{ id: 2, input: 'text' }] } } }
+    const settings = { describe: async () => ({ ok: true, value: { namespaces: [
+      { ns: 'llm-pi-ai', user, value: { unrelated: 'never-send' }, schema: { unrelated: 'never-send' } },
+    ] } }) }
+    const { renderSettings } = setup({
+      settings: { runtimeVersion: '0.4.0-rc.2' },
+      remoteSettings: source === 'remote' ? { postMessage() {} } : undefined,
+      context: { remote: { settings } },
+      devicePanel: { configSource: source, request: async (action, data) => {
+        if (action === 'submit') sent.push(data)
+        return { id: 'DECK-0123456789ABCDEF0123' }
+      } },
+    })
+    const modal = () => find(renderSettings(), ui('modal'))
+    await find(renderSettings(), rowWith('问题反馈')).props.onClick()
+    assert.ok(find(modal(), rowWith('DSH 配置摘要')))
+    assert.match(texts(modal()).join(''), source === 'local' ? /cordis\.patch\.yml/ : /远程主机返回的用户配置/)
+    assert.doesNotMatch(texts(modal()).join(''), /privateName|never-send/)
+    find(modal(), n => n.type === 'textarea').props.onChange({ target: { value: 'fixture' } })
+    if (!include) button(modal(), '取消附加').props.onClick()
+    assert.equal(sent.length, 0)
+    await button(modal(), '提交反馈').props.onClick()
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].configSource, include ? source : undefined)
+    assert.doesNotMatch(sent[0].message, /privateName|never-send/)
+    if (include) assert.match(sent[0].message, /models\[0\]\.id 预期 string，实际 number/)
+    else assert.equal(sent[0].message, 'fixture')
+    if (include && source === 'remote') assert.deepEqual(JSON.parse(sent[0].remoteConfig), [{ ns: 'llm-pi-ai', user }])
+    else assert.equal(sent[0].remoteConfig, undefined)
+  }
+})
+
 test('无法读取配置时不会自动附加任何内容或阻止仅文字提交', async () => {
   const sent = []
   const { renderSettings } = setup({ devicePanel: { request: async (action, data) => {
