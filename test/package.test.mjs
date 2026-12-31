@@ -79,6 +79,7 @@ test('发布归档、安装锁和组合包声明的成员完全一致', () => {
       }
     } else {
       assert.equal(child.version, spec, name)
+      assert.equal(locked['node_modules/' + name].version, spec, name)
     }
     assert.ok(paths.has('node_modules/' + name + '/lib/index.js') || paths.has('node_modules/' + name + '/lib/client.js'), name)
   }

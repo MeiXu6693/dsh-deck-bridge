@@ -4,7 +4,9 @@
 // StateDot/ImagePreview/Modal），所以替身只比对原生契约，不再比对自建样式。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import vm from 'node:vm'
 
 const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
@@ -2987,12 +2989,14 @@ test('手机流程只在设置中展示，执行为每次点击新建一个主�
   for (const failure of ['', 'disabled', 'switchedOff', 'create', 'changed', 'send']) {
     const calls = []
     const item = { app: 'android:0:example.shop', name: '签到', revision: 'r1', params: [], aliases: [], favorite: true }
+    item.apps = [item.app, 'android:10:example.calendar']
     const binding = { sessionId: 'new', session: {
       getSnapshot: () => ({ subagent: null }),
       async prompt(messages, mode) {
         assert.equal(mode, 'queue')
         assert.equal(messages.length, 1)
-        assert.match(messages[0].text, /"revision":"r1"/)
+        assert.deepEqual(JSON.parse(messages[0].text.split('\n').at(-1)),
+          { app: item.app, name: item.name, revision: item.revision })
         calls.push('send')
         return { ok: failure !== 'send' }
       },
@@ -3014,8 +3018,11 @@ test('手机流程只在设置中展示，执行为每次点击新建一个主�
       const body = JSON.parse(init.body)
       if (body.action === 'list') return { ok: true, json: async () => ({ items: [item], id: 'lib', canRun: failure !== 'disabled' }) }
       assert.equal(body.action, 'read')
+      assert.equal(body.app, item.app)
+      assert.equal(body.apps, undefined)
       return { ok: true, json: async () => failure === 'changed' && body.sessionId === 'new'
-        ? { error: 'scope_changed' } : { plan: { ...item, steps: [{ op: 'back' }] }, canRun: failure !== 'switchedOff' } }
+        ? { error: 'scope_changed' } : { plan: { app: item.app, name: item.name, steps: [{ op: 'open', app: item.apps[1] }] },
+          canRun: failure !== 'switchedOff' } }
     }
     find(renderSettings(), rowWith('手机流程')).props.onClick()
     renderSettings()
@@ -3120,4 +3127,84 @@ test('未指定识别模型沿用官方自动顺序，录音中途不切换服�
     }
     v.close()
   }
+})
+
+test('手机流程在关闭控制时仍可查看、修改嵌套切换和添加带结果确认的跨应用步骤', async t => {
+  const app = 'android:0:example.shop'
+  const other = 'android:10:example.calendar'
+  const copy = 'android:0:example.calendar'
+  const plan = { app, name: '查日历', aliases: ['查看'], steps: [{
+    op: 'if', when: { visible: '活动' }, then: [{ op: 'open', app: other, expect: { visible: '本月' }, timeoutMs: 300 }],
+  }] }
+  // Exercise the bundled plugin's actual owner route without mounting Computer Use.
+  const { apply } = await import('dsh-deck-workflow')
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-workflows-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'dsh-deck-workflow', 'android-workflows.json')
+  await mkdir(join(dir, 'dsh-deck-workflow'))
+  await writeFile(file, JSON.stringify({ version: 1, plans: [plan] }))
+  let route
+  apply({
+    get: name => name === 'profileContext' ? { dir } : undefined,
+    deckPhoneBridge: { workflowScope: () => 'local' },
+    inject(keys, mount) {
+      if (keys.includes('connection')) mount({ connection: { fetch: { register(spec) { route = spec } } } })
+    },
+  })
+  const { renderSettings, window } = setup({ settings: {}, effects: true })
+  const requests = []
+  const responses = []
+  window.fetch = async (url, init) => {
+    assert.equal('/' + url, route.path)
+    requests.push(JSON.parse(init.body))
+    const reply = await route.fetch(new Request('https://example.org/' + url, init))
+    responses.push(await reply.clone().json())
+    return reply
+  }
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  find(renderSettings(), rowWith('手机流程')).props.onClick()
+  renderSettings()
+  await tick()
+  const list = renderSettings()
+  const { id, items: [item] } = responses[0]
+  assert.ok(texts(list).includes('跨应用 · ' + app + '、' + other))
+  assert.equal(button(list, '执行').props.disabled, true)
+  find(list, n => n.type === 'button' && n.props['aria-label']?.startsWith(item.name)).props.onClick()
+  await tick()
+  const detail = () => find(renderSettings(), ui('modal'))
+  const input = (label, value) => find(detail(), n => n.type === 'input' && n.props['aria-label'] === label &&
+    (value === undefined || n.props.value === value))
+  assert.ok(texts(detail()).includes('入口应用 ' + app))
+  assert.ok(texts(detail()).includes('1.1. 切换应用 ' + other + ' 确认出现「本月」 超时 300 毫秒'))
+  button(detail(), '修改').props.onClick()
+  input('目标应用 ID', other).props.onChange({ target: { value: copy } })
+  button(detail(), '移除结果确认').props.onClick()
+  assert.equal(input('超时毫秒数'), undefined)
+  const add = []
+  walk(detail(), null, node => {
+    if (ui('button')(node) && texts(node).includes('添加切换应用步骤')) add.push(node)
+  })
+  assert.equal(add.length, 2)
+  add.at(-1).props.onClick()
+  input('目标应用 ID', '').props.onChange({ target: { value: other } })
+  const verify = []
+  walk(detail(), null, node => {
+    if (ui('button')(node) && texts(node).includes('添加结果确认')) verify.push(node)
+  })
+  verify.at(-1).props.onClick()
+  assert.doesNotMatch(texts(detail()).join(''), /undefined/)
+  input('确认出现').props.onChange({ target: { value: '周视图' } })
+  button(detail(), '改为确认消失').props.onClick()
+  assert.equal(input('确认消失').props.value, '周视图')
+  button(detail(), '改为确认出现').props.onClick()
+  await button(detail(), '保存').props.onClick()
+  assert.deepEqual(requests.map(r => r.action), ['list', 'read', 'update'])
+  assert.deepEqual(requests[2], { action: 'update', sessionId: '', id, app, name: item.name,
+    revision: item.revision, plan: { ...plan, steps: [
+      { ...plan.steps[0], then: [{ op: 'open', app: copy }] },
+      { op: 'open', app: other, expect: { visible: '周视图' } },
+    ] } })
+  assert.deepEqual(responses[2].items[0].apps, [app, copy, other])
+  assert.notEqual(responses[2].items[0].revision, item.revision)
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).plans, [requests[2].plan])
 })
