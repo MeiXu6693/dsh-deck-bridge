@@ -34,7 +34,14 @@ function setup(options = {}) {
       if (index === hooks.length) hooks.push(typeof initial === 'function' ? initial() : initial)
       return [hooks[index], (next) => { hooks[index] = typeof next === 'function' ? next(hooks[index]) : next }]
     },
-    useEffect(effect) {
+    useEffect(effect, deps) {
+      // Match React's mount-only effects. Re-rendering the workflow list must
+      // not start another fetch while the user is pressing Run.
+      if (deps?.length === 0) {
+        const index = hook++
+        if (index < hooks.length) return
+        hooks.push(true)
+      }
       // 默认不执行副作用（避免真定时器）；需要验证副作用时显式开 effects。
       if (options.effects === true || options.documentBridge !== undefined) {
         const cleanup = effect()
