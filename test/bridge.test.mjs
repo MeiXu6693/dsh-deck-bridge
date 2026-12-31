@@ -45,6 +45,7 @@ function setup(options = {}) {
   // 原生组件库的替身：形状与真实 primitives 一致，只记录收到的 props。
   const primitives = {
     useModalLayer(_panel, open, close) { state.closeLayer = open ? close : null },
+    IconChevronDownOutlineRegular: () => React.createElement('span', { 'data-ui': 'chevron-down' }),
     IconChevronLeftOutlineRegular: () => React.createElement('span', { 'data-ui': 'chevron-left' }),
     Button: (props) => React.createElement('button', {
       ...props, type: 'button', 'data-ui': 'button',
@@ -610,7 +611,7 @@ test('不支持基础控制详情的旧版仍可从权限与后台进入助理�
   }
 })
 
-function wakeSettings({ bundle = {}, phase = 'standby', remote = false } = {}) {
+function wakeSettings({ bundle = {}, phase = 'standby', remote = false, directory, write } = {}) {
   const name = '@deepseek-ai/dsh-experimental-voice-input-bundle'
   const settings = { vendorWake: false, voiceAutoSubmit: false, voiceConfirmation: {
     vendorWake: '确认唤醒录音', voiceAutoSubmit: '确认直接发送', enable: '开启', cancel: '取消',
@@ -634,8 +635,11 @@ function wakeSettings({ bundle = {}, phase = 'standby', remote = false } = {}) {
   }
   const box = setup({
     effects: true, settings, remoteSettings: remote ? { postMessage() {} } : undefined,
-    bridge: { requestVoiceSetting(key, on) { requested.push([key, on]); return true } },
-    context: { inject([key], use) {
+    bridge: {
+      requestVoiceSetting(key, on) { requested.push([key, on]); return true },
+      setWakeResponseModel: write && ((...args) => write(settings, ...args)),
+    },
+    context: { get: name => name === 'modelDirectories' ? directory : undefined, inject([key], use) {
       if (key === 'remote.pluginManager' || key === 'remote.speech') {
         use({ remote: { pluginManager, speech }, effect(fn) { disposers[key] = fn() } })
       }
@@ -3018,4 +3022,60 @@ test('手机流程只在设置中展示，执行为每次点击新建一个主�
       ? ['create', 'release'] : failure === 'send' ? ['create', 'send', 'release']
         : ['create', 'send', 'open', 'release'])
   }
+})
+
+test('唤醒响应模型只使用当前目录，按提供商区分同名模型，换模型清空思考强度', async t => {
+  const writes = []
+  const catalog = {
+    default: { provider: 'p1', model: 'one' },
+    groups: [
+      { id: 'p1', name: '服务一', models: [{ id: 'one', name: '同名', reasoning: { efforts: [{ id: 'high', name: '高' }] } }] },
+      { id: 'p2', name: '服务二', models: [{ id: 'one', name: '同名' }] },
+    ],
+  }
+  let fail = false
+  const box = wakeSettings({
+    directory: { async readCatalog() { return { status: 'ready', value: catalog } }, pickerGroups: groups => groups },
+    write(settings, provider, model, effort) {
+      if (fail) return false
+      writes.push([provider, model, effort])
+      settings.wakeResponseModel = { ...(provider ? { provider, model } : {}), ...(effort ? { reasoningEffort: effort } : {}) }
+      return true
+    },
+  })
+  t.after(box.close)
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  const anchor = label => find(box.renderSettings(), n => n.type === 'button' && n.props['aria-label'] === label)
+  const choose = (label, id) => {
+    const trigger = anchor(label)
+    assert.equal(trigger.props.disabled, false)
+    trigger.props.onClick()
+    find(box.renderSettings(), n => n.props['data-item'] === id).props.onClick()
+  }
+  assert.equal(anchor('响应模型'), undefined)
+  await tick()
+  box.entry().props.onClick()
+  box.renderSettings()
+  await tick()
+  assert.ok(texts(anchor('响应模型')).includes('使用主模型'))
+  assert.ok(texts(anchor('思考强度')).includes('默认'))
+  choose('思考强度', 'high')
+  assert.ok(texts(anchor('思考强度')).includes('高'))
+  choose('响应模型', '["p2","one"]')
+  assert.ok(texts(anchor('响应模型')).includes('同名 · 服务二'))
+  assert.equal(anchor('思考强度').props.disabled, true)
+  choose('响应模型', '["p1","one"]')
+  choose('思考强度', 'high')
+  fail = true
+  choose('响应模型', 'primary')
+  assert.ok(texts(box.renderSettings()).includes('未能保存，请重新选择。'))
+  assert.ok(texts(anchor('思考强度')).includes('高'))
+  fail = false
+  catalog.groups.shift()
+  box.renderSettings()
+  await tick()
+  assert.match(texts(anchor('响应模型')).join(''), /不可用/)
+  choose('响应模型', 'primary')
+  assert.deepEqual(writes, [['', '', 'high'], ['p2', 'one', ''], ['p1', 'one', ''], ['p1', 'one', 'high'], ['', '', '']])
+  assert.deepEqual(box.requested, [])
 })
