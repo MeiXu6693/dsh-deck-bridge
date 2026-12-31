@@ -73,6 +73,7 @@ test('发布归档带齐 Bridge、Touch、Android Use、Workflow，不包含旧�
       }
     } else {
       assert.equal(child.version, spec, name)
+      assert.equal(locked['node_modules/' + name].version, spec, name)
     }
     assert.ok(paths.has('node_modules/' + name + '/lib/index.js') || paths.has('node_modules/' + name + '/lib/client.js'), name)
   }
