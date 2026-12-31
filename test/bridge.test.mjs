@@ -2984,7 +2984,7 @@ test('无法读取配置时不会自动附加任何内容或阻止仅文字提�
 })
 
 test('手机流程只在设置中展示，执行为每次点击新建一个主会话，不复用原会话或重发', async () => {
-  for (const failure of ['', 'create', 'changed', 'send']) {
+  for (const failure of ['', 'disabled', 'switchedOff', 'create', 'changed', 'send']) {
     const calls = []
     const item = { app: 'android:0:example.shop', name: '签到', revision: 'r1', params: [], aliases: [], favorite: true }
     const binding = { sessionId: 'new', session: {
@@ -3012,10 +3012,10 @@ test('手机流程只在设置中展示，执行为每次点击新建一个主�
     window.fetch = async (path, init) => {
       assert.equal(path, 'api/deck.workflows')
       const body = JSON.parse(init.body)
-      if (body.action === 'list') return { ok: true, json: async () => ({ items: [item], id: 'lib' }) }
+      if (body.action === 'list') return { ok: true, json: async () => ({ items: [item], id: 'lib', canRun: failure !== 'disabled' }) }
       assert.equal(body.action, 'read')
       return { ok: true, json: async () => failure === 'changed' && body.sessionId === 'new'
-        ? { error: 'scope_changed' } : { plan: { ...item, steps: [{ op: 'back' }] } } }
+        ? { error: 'scope_changed' } : { plan: { ...item, steps: [{ op: 'back' }] }, canRun: failure !== 'switchedOff' } }
     }
     find(renderSettings(), rowWith('手机流程')).props.onClick()
     renderSettings()
@@ -3024,8 +3024,14 @@ test('手机流程只在设置中展示，执行为每次点击新建一个主�
     assert.ok(texts(tree).includes('★ 签到'))
     assert.doesNotMatch(texts(tree).join(''), /执行结果|正在监听/)
     const run = button(tree, '执行')
+    if (failure === 'disabled') {
+      assert.equal(run.props.disabled, true)
+      assert.match(texts(tree).join(''), /自动电脑操作/)
+      assert.deepEqual(calls, [])
+      continue
+    }
     await Promise.all([run.props.onClick(), run.props.onClick()])
-    assert.deepEqual(calls, failure === 'create' ? ['create'] : failure === 'changed'
+    assert.deepEqual(calls, failure === 'switchedOff' ? [] : failure === 'create' ? ['create'] : failure === 'changed'
       ? ['create', 'release'] : failure === 'send' ? ['create', 'send', 'release']
         : ['create', 'send', 'open', 'release'])
   }

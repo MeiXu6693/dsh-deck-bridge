@@ -29,13 +29,9 @@ function pack(args) {
 test('组合包装配 Bridge、Touch、Android Use、Workflow ，只启用一套手机控制', () => {
   const [patch, ...extra] = parse(readFileSync(new URL('../' + manifest.dsh.bundle.patch, import.meta.url), 'utf8'))
   const components = manifest.bundleDependencies
-  const [ui, runtime] = extra
-  assert.equal(extra.length, 2)
-  assert.deepEqual(ui, { id: 'ui-cua', name: '@deepseek-ai/dsh-cua', disabled: false })
-  assert.equal(runtime.id, 'cua-runtime')
-  assert.deepEqual(runtime.insert.map(row => row.id), ['dsh-cua-android', 'dsh-deck-workflow'])
-  assert.deepEqual(new Set(runtime.insert[1].inject), new Set(['skills', 'deckPhoneBridge', 'cuaEnabled', 'computerUse', 'tools']))
-  const rows = [...patch.insert, ...runtime.insert]
+  assert.deepEqual(extra, [{ id: 'ui-cua', name: '@deepseek-ai/dsh-cua', disabled: false }])
+  const rows = patch.insert
+  for (const row of rows.slice(2)) assert.deepEqual(row.inject, ['deckPhoneBridge'])
   assert.deepEqual(Object.keys(manifest.dependencies).sort(), [...components].sort())
   assert.deepEqual(components, ['dsh-deck-touch', 'dsh-cua-android', 'dsh-deck-workflow'])
   assert.deepEqual(rows.map(row => row.id), [manifest.name, ...components])
@@ -43,8 +39,6 @@ test('组合包装配 Bridge、Touch、Android Use、Workflow ，只启用一套
     assert.equal(row.id, row.name)
     assert.notEqual(row.disabled, true)
   }
-  const provider = runtime.insert.find(row => row.name === 'dsh-cua-android')
-  assert.deepEqual(new Set(provider.inject), new Set(['cuaEnabled', 'deckPhoneBridge', 'computerUse']))
   for (const lang of ['en', 'zh']) {
     assert.equal(
       JSON.parse(readFileSync(new URL(`../locale/${lang}.json`, import.meta.url), 'utf8')).meta.title,

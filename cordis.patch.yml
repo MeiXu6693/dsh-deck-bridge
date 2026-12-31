@@ -3,17 +3,13 @@
       name: dsh-deck-bridge
     - id: dsh-deck-touch
       name: dsh-deck-touch
-# The Web bundle disables the official UI by platform. Profile settings
-# are applied later, including an explicit opt-out or config.enabled=false.
+    - id: dsh-cua-android
+      name: dsh-cua-android
+      inject: [deckPhoneBridge]
+    - id: dsh-deck-workflow
+      name: dsh-deck-workflow
+      inject: [deckPhoneBridge]
+# Keep DSH's Web UI, settings and approvals. Profile overrides still win.
 - id: ui-cua
   name: '@deepseek-ai/dsh-cua'
   disabled: false
-# The official group mounts its providers only while Computer Use is on.
-- id: cua-runtime
-  insert:
-    - id: dsh-cua-android
-      name: dsh-cua-android
-      inject: [cuaEnabled, deckPhoneBridge, computerUse]
-    - id: dsh-deck-workflow
-      name: dsh-deck-workflow
-      inject: [skills, deckPhoneBridge, cuaEnabled, computerUse, tools]
