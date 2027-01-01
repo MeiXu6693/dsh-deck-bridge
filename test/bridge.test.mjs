@@ -737,7 +737,7 @@ test('唤醒应答保留手机的开关状态，试听与切换音色不触发�
     find(voices(), el => el.props['data-item'] === id).props.onClick()
   }
   assert.ok(texts(voices()).includes('随机'))
-  assert.ok(texts(box.renderSettings()).join('').includes('呱'))
+  assert.ok(texts(box.renderSettings()).join('').includes('一声蛙鸣「呱」'))
   button(voices(), '试听').props.onClick()
   assert.equal(previews, 1)
   assert.equal(toggle().props['aria-checked'], false)
