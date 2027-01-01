@@ -199,6 +199,7 @@ function find(tree, predicate) {
 
 const ui = (name) => (element) => element.props['data-ui'] === name
 const rowWith = (label) => (element) => element.props['data-deck-row'] === '' && texts(element).includes(label)
+const aboutGroup = (tree) => find(tree, el => el.props['data-deck-group'] === '' && texts(el).includes('诊断与关于'))
 const button = (node, label) => find(node, (element) => ui('button')(element)
   && (label === undefined || texts(element).includes(label)))
 
@@ -1334,7 +1335,7 @@ test('更新按钮检查运行时、Android Use 插件与 APK，插件进入一�
       downloadDeckUpdate(key) { calls.push(['download', key]); return true },
     },
   })
-  const about = find(renderSettings(), element => element.children[0]?.type === 'h3' && texts(element.children[0]).includes('诊断与关于'))
+  const about = aboutGroup(renderSettings())
   const labels = texts(about)
   assert.ok(labels.includes('关于 Deck') && labels.includes('检查更新'))
   assert.ok(!labels.includes('DSH 运行时') && !labels.includes('0.4.2'))
@@ -1370,22 +1371,25 @@ test('每日检查开关默认开启，可关闭，手动检查照常工作', ()
   assert.equal(manual, 2)
 })
 
-test('自动检查时间与结果独立显示，手动检查不会覆盖，旧 APK 没有虚构记录', () => {
-  const check = { checkedAt: new Date(2026, 11, 30, 9, 5).getTime(), result: 'partial' }
+test('设置首页和每日检查开关都不显示后台检查进度、历史记录或占位提示', () => {
+  const checkedAt = new Date(2027, 0, 1, 18, 59).getTime()
   const bridge = {
     setDailyDeckUpdates() { return true },
     checkDeckUpdates() { return true },
     downloadDeckUpdate() { return true },
   }
-  const view = setup({ settings: { dailyUpdateCheck: check }, bridge })
-  const before = view.renderSettings()
-  const summary = '上次自动检查 2026-12-30 09:05 · 有可用更新，部分项目下次进入时重试'
-  assert.ok(texts(before).includes(summary))
-  find(before, rowWith('检查更新')).props.onClick()
-  const toggle = find(view.renderSettings(), rowWith('每日自动检测更新'))
-  assert.ok(texts(toggle).some(text => text.includes(summary)))
-  const older = setup({ settings: {}, bridge })
-  assert.ok(!texts(older.renderSettings()).some(text => text.includes('自动检查')))
+  const history = ['available', 'current', 'review', 'partial', 'failed'].map(result => ({ checkedAt, result }))
+  for (const dailyUpdateCheck of [undefined, ...history, {}, { checking: true }]) {
+    const rows = { plugin: { phase: dailyUpdateCheck?.checking ? 'checking' : 'available' } }
+    const { renderSettings } = setup({ settings: { dailyUpdateCheck, deckUpdates: { rows } }, bridge })
+    const about = aboutGroup(renderSettings())
+    assert.deepEqual(texts(about), ['诊断与关于', '检查更新', '关于 Deck'])
+    find(about, rowWith('检查更新')).props.onClick()
+    const modal = find(renderSettings(), ui('modal'))
+    const toggle = find(modal, rowWith('每日自动检测更新'))
+    assert.deepEqual(texts(toggle), ['每日自动检测更新', '每天首次进入时检查，有可用更新时提醒。'])
+    if (dailyUpdateCheck?.checking) assert.ok(texts(modal).includes('检查中…'))
+  }
 })
 
 test('语音后台保持页面时隐藏提醒，重新进入后才可主动推迟', () => {
@@ -1460,6 +1464,31 @@ test('每日弹窗忽略待核对和失败项，单项也提醒，超时不下�
   state.effects.forEach(cleanup => cleanup())
 })
 
+test('每日提醒只在用户确认且下载启动后通知设置页刷新进度', () => {
+  for (const accepted of [false, true]) {
+    const results = ['checking', JSON.stringify({ action: 'daily-1', rows: { apk: { phase: 'available' } } })]
+    const calls = []
+    let poll
+    const { state, window, renderSettings } = setup({
+      effects: true, document: { addEventListener() {}, removeEventListener() {} },
+      setTimeout(fn) { poll = fn; return fn }, clearTimeout() {},
+      bridge: {
+        dailyDeckUpdates: () => results.shift(),
+        downloadDeckUpdate(id) { calls.push(id); return accepted },
+      },
+    })
+    window.dispatchEvent = event => calls.push(event.type)
+    const index = state.registrations.findIndex(r => r.spec.id === 'deck-daily-updates')
+    assert.equal(renderSettings(index), null)
+    poll()
+    const modal = renderSettings(index)
+    assert.deepEqual(calls, [])
+    button(modal, '一键下载').props.onClick()
+    assert.deepEqual(calls, accepted ? ['daily-1', 'deck-daily-update-change'] : ['daily-1'])
+    state.effects.forEach(cleanup => cleanup())
+  }
+})
+
 test('只要运行时可更新且其他项已检查，就可一键更新', () => {
   const calls = []
   const rows = {
@@ -1474,7 +1503,7 @@ test('只要运行时可更新且其他项已检查，就可一键更新', () =>
       downloadDeckUpdate(key) { calls.push(['download', key]); return true },
     },
   })
-  const about = find(renderSettings(), element => element.children[0]?.type === 'h3' && texts(element.children[0]).includes('诊断与关于'))
+  const about = aboutGroup(renderSettings())
   find(about, rowWith('检查更新')).props.onClick()
   const modal = find(renderSettings(), ui('modal'))
   assert.ok(texts(find(modal, rowWith('APP 版本'))).some(text => text.includes('已是最新')))
@@ -1552,24 +1581,50 @@ test('未完成、失败或缺项的更新检查不能触发一键更新', () =>
   }
 })
 
-test('下载中显示进度且控件禁用', () => {
+test('下载进度只在检查更新行显示，详情弹窗保留版本并禁用通道切换', () => {
   const { renderSettings } = setup({
     bridge: { checkDeckUpdates: () => assert.fail('不能重复检查'), downloadDeckUpdate: () => true },
     settings: { runtimeChannel: 'latest', deckUpdates: { channel: 'alpha', rows: {
-      runtime: { phase: 'downloading', received: 50, total: 100, version: '0.2.3-alpha.3' },
+      runtime: { phase: 'downloading', received: 50, total: 100, version: '0.2.3-alpha.3', message: '已解包 50/100 个包' },
       apk: { phase: 'current' },
     } } },
   })
   const tree = renderSettings()
-  const labels = texts(tree)
-  assert.ok(labels.some(text => text.includes('DSH 运行时') && text.includes('50%')), `缺少进度文案：${labels.filter(text => text.includes('下载'))}`)
-  assert.ok(!labels.some(text => text.includes('0.2.3-alpha.3')))
+  const about = aboutGroup(tree)
+  const entry = find(about, rowWith('检查更新'))
+  assert.deepEqual(texts(entry), ['检查更新', '更新中：DSH 运行时 · 50%'])
+  assert.equal(entry.props['aria-label'], '检查更新，更新中：DSH 运行时 · 50%')
+  assert.equal(find(about, el => el.type === 'p'), undefined)
   assert.equal(find(tree, ui('segmented')), undefined)
-  find(tree, rowWith('检查更新')).props.onClick()
+  entry.props.onClick()
   const modal = find(renderSettings(), ui('modal'))
   assert.equal(find(modal, ui('segmented')).props.disabled, true)
   assert.equal(find(modal, ui('segmented')).props['data-value'], 'alpha')
-  assert.ok(texts(modal).some(text => text.includes('0.2.3-alpha.3')))
+  assert.ok(texts(modal).some(text => text.includes('0.2.3-alpha.3') && text.includes('已解包 50/100 个包')))
+})
+
+test('多项更新只概述正在下载或应用的项目，完成后恢复版本行', () => {
+  let refresh
+  const rows = {
+    runtime: { phase: 'checking' },
+    plugin: { phase: 'applying', current: '0.6.20-dev.12', version: '0.6.20-dev.13' },
+    apk: { phase: 'downloading', received: 10, total: 0 },
+  }
+  const { renderSettings, state } = setup({
+    settings: { version: '0.1.127-dev.48', deckUpdates: { rows } },
+    bridge: { checkDeckUpdates: () => true, downloadDeckUpdate: () => true },
+    effects: true, setInterval(callback) { refresh = callback; return 1 },
+  })
+  const entry = () => find(renderSettings(), rowWith('检查更新'))
+  assert.deepEqual(texts(entry()), ['检查更新', '正在更新 2 项', '0.1.127-dev.48'])
+  rows.plugin.phase = 'failed'
+  refresh()
+  assert.deepEqual(texts(entry()), ['检查更新', '更新中：APP 版本', '0.1.127-dev.48'])
+  rows.apk.phase = 'done'
+  rows.runtime.phase = 'current'
+  refresh()
+  assert.deepEqual(texts(entry()), ['检查更新', '0.1.127-dev.48'])
+  state.effects.forEach(cleanup => cleanup())
 })
 
 test('权限子页使用同一份权限快照，悬浮窗未授权时展示用途入口', () => {
