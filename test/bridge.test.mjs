@@ -644,6 +644,7 @@ function wakeSettings({ bundle = {}, phase = 'standby', remote = false, director
   }
   const box = setup({
     effects: true, settings, remoteSettings: remote ? { postMessage() {} } : undefined,
+    document: { addEventListener() {}, removeEventListener() {} },
     bridge: {
       requestVoiceSetting(key, on) { requested.push([key, on]); return true },
       setWakeResponseModel: write && ((...args) => write(settings, ...args)),
@@ -714,6 +715,73 @@ test('内置语音输入待机可用，两个开关只出现在二级页且等�
   box.state.closeLayer()
   assert.ok(box.entry())
   box.close()
+})
+
+test('唤醒应答保留手机的开关状态，试听与切换音色不触发合成或修改朗读设置', async () => {
+  const box = wakeSettings()
+  const chosen = []
+  let previews = 0
+  Object.assign(box.settings, { wakeReply: false, wakeReplyVoice: 'random' })
+  box.settings.voiceConfirmation.wakeReply = '锁屏唤醒也会应答'
+  Object.assign(box.window.DeckShellBridge, {
+    setWakeReplyVoice(id) { chosen.push(id); box.settings.wakeReplyVoice = id; return true },
+    previewWakeReply() { previews++; return true },
+  })
+  assert.equal(find(box.renderSettings(), rowWith('应答音色')), undefined)
+  await new Promise(resolve => setImmediate(resolve))
+  box.entry().props.onClick()
+  const toggle = () => find(find(box.renderSettings(), rowWith('唤醒应答')), ui('switch'))
+  const voices = () => find(box.renderSettings(), rowWith('应答音色'))
+  const choose = id => {
+    find(voices(), el => el.props['aria-label'] === '应答音色').props.onClick()
+    find(voices(), el => el.props['data-item'] === id).props.onClick()
+  }
+  assert.ok(texts(voices()).includes('随机'))
+  assert.ok(texts(box.renderSettings()).join('').includes('呱'))
+  button(voices(), '试听').props.onClick()
+  assert.equal(previews, 1)
+  assert.equal(toggle().props['aria-checked'], false)
+  assert.deepEqual(box.requested, [])
+  choose('tide')
+  assert.ok(texts(voices()).includes('暗潮（男声）'))
+  toggle().props.onClick()
+  const first = find(box.renderSettings(), ui('modal'))
+  assert.match(first.props.description, /锁屏唤醒/)
+  button(first, '取消').props.onClick()
+  assert.deepEqual(box.requested, [])
+  toggle().props.onClick()
+  const modal = find(box.renderSettings(), ui('modal'))
+  assert.equal(button(modal, '开启').props['data-deck-voice-confirm'], 'wakeReply')
+  button(modal, '开启').props.onClick()
+  assert.equal(toggle().props['aria-checked'], false)
+  box.settings.wakeReply = true
+  for (const listener of box.state.listeners['deck-permissions-changed']) listener()
+  assert.equal(toggle().props['aria-checked'], true)
+  choose('stella')
+  assert.ok(texts(voices()).includes('海星（女声）'))
+  const listen = button(voices(), '试听')
+  assert.equal(listen.props['data-deck-setting'], 'wakeReply:preview')
+  listen.props.onClick()
+  choose('random')
+  toggle().props.onClick()
+  assert.deepEqual(chosen, ['tide', 'stella', 'random'])
+  assert.equal(previews, 2)
+  assert.deepEqual(box.requested, [['wakeReply', true], ['wakeReply', false]])
+  box.close()
+})
+
+test('旧版宿主和不支持应答音色的桥均不展示应答设置', async () => {
+  for (const legacy of [false, true]) {
+    const box = wakeSettings()
+    if (legacy) box.settings.wakeReply = true
+    else box.window.DeckShellBridge.setWakeReplyVoice = () => assert.fail('旧版宿主不可切换')
+    box.entry()
+    await new Promise(resolve => setImmediate(resolve))
+    box.entry().props.onClick()
+    assert.equal(find(box.renderSettings(), rowWith('唤醒应答')), undefined)
+    assert.equal(find(box.renderSettings(), rowWith('应答音色')), undefined)
+    box.close()
+  }
 })
 
 test('语音确认随应用离开前台而取消，关闭已启用的开关无需再确认', async () => {
