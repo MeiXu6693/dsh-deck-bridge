@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.6.21-dev.2
+
+- 更新 dsh-cua-android 0.1.11-dev.1、dsh-deck-workflow 0.1.1-dev.2。
+
 ## 0.6.21-dev.1
 
 - 本机检查 Android Use 版本时，如果 DSH 查询版本超时，会自动重新读取一次插件状态并重试查询。安装和更新操作不会自动重试。

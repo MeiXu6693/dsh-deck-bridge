@@ -1,6 +1,6 @@
 {
   "name": "dsh-deck-bridge",
-  "version": "0.6.21-dev.1",
+  "version": "0.6.21-dev.2",
   "description": "Android Use for DSH Deck: settings, touch navigation and the Android Computer Use provider",
   "type": "module",
   "main": "lib/index.js",
@@ -62,9 +62,9 @@
     "android"
   ],
   "dependencies": {
-    "dsh-cua-android": "0.1.10",
+    "dsh-cua-android": "0.1.11-dev.1",
     "dsh-deck-touch": "0.2.11",
-    "dsh-deck-workflow": "0.1.0"
+    "dsh-deck-workflow": "0.1.1-dev.2"
   },
   "bundleDependencies": [
     "dsh-deck-touch",
