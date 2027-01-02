@@ -2321,6 +2321,7 @@ test('插件行借当前 pluginManager Remote 查询和更新同一组合包，�
   const replies = []
   let job
   let available = true
+  let timeouts = 0, reads = 0
   const manager = {
     async listBundles() {
       return { ok: true, value: [{ name: 'dsh-deck-bridge', installed: true, update: 'registry', enabled: true, version: '1.0.0' }] }
@@ -2328,6 +2329,11 @@ test('插件行借当前 pluginManager Remote 查询和更新同一组合包，�
     async listVersions(name, options) {
       assert.equal(name, 'dsh-deck-bridge')
       assert.equal(Object.keys(options).length, 0)
+      reads++
+      if (timeouts > 0) {
+        timeouts--
+        return { ok: true, value: { status: 'refused', problem: 'network', reason: 'pnpm view timed out after 20000ms' } }
+      }
       return available ? { ok: true, value: { status: 'listed', versions: [
         { bundle: true, version: '2.0.0-dev.1', prerelease: true },
         { bundle: true, version: '1.2.0', incompatible: true },
@@ -2364,12 +2370,23 @@ test('插件行借当前 pluginManager Remote 查询和更新同一组合包，�
   button(find(modal, rowWith('Android Use 插件')), '更新').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(replies.shift(), ['install', { ok: true, installed: '1.1.0' }])
+  timeouts = 1
+  check.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(replies.shift()[1].target, '1.1.0')
+  assert.equal(reads, 3)
+  timeouts = 2
+  check.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(replies.shift()[1].reason, 'versionTimeout')
+  assert.equal(reads, 5)
   available = false
   check.props.onClick()
   await new Promise(resolve => setImmediate(resolve))
   const failed = replies.shift()[1]
   assert.equal(failed.ok, false)
   assert.equal(failed.reason, 'versions')
+  assert.equal(reads, 6)
   assert.match(failed.error, /npm.*Android Use.*版本列表/)
 })
 
